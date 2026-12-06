@@ -9,13 +9,13 @@ test("token sign/verify roundtrip preserves claims", () => {
   const { privateKey, publicKey } = generateSigningKey();
   const token = signToken(
     privateKey,
-    { sub: "usr_1", aud: "db-read", route: "orders.order_id", scopes: ["db-read:get_order"], req_id: "req_1", idem: null },
+    { sub: "usr_1", aud: "db-read", route: "orders.order_id", scopes: ["db-read:read_tool"], req_id: "req_1", idem: null },
     60,
   );
   const claims = verifyToken(publicKey, token);
   assert.equal(claims.sub, "usr_1");
   assert.equal(claims.aud, "db-read");
-  assert.deepEqual(claims.scopes, ["db-read:get_order"]);
+  assert.deepEqual(claims.scopes, ["db-read:read_tool"]);
   assert.equal(claims.idem, null);
   assert.ok(claims.exp - claims.iat === 60);
 });
@@ -45,20 +45,26 @@ test("token signed by a different key is rejected", () => {
 
 test("manifest parses LOGIC.md and routes match", () => {
   const routes = loadManifest(path.join(ROOT, "LOGIC.md"));
-  assert.equal(routes.length, 3);
+  assert.equal(routes.length, 4);
   const ids = routes.map((r) => r.id).sort();
-  assert.deepEqual(ids, ["orders.order_id", "orders.order_id.cancel", "orders.search"]);
+  assert.deepEqual(ids, ["orders", "orders.order_id", "orders.order_id.cancel", "orders.search"]);
+
+  const create = routes.find((r) => r.pathTemplate === "/orders")!;
+  assert.equal(create.method, "POST");
+  assert.equal(create.idempotent, true);
+  assert.deepEqual(create.statuses.sort(), [201, 400]);
+  assert.deepEqual(create.toolsets, { "db-write": ["write_tool"] });
 
   const search = routes.find((r) => r.pathTemplate === "/orders/search")!;
-  assert.deepEqual(search.toolsets, { "db-read": ["search_orders"] });
+  assert.deepEqual(search.toolsets, { "db-read": ["read_tool"] });
   assert.deepEqual(search.statuses, [200, 400]);
   assert.equal(search.idempotent, false);
 
   const cancel = routes.find((r) => r.pathTemplate === "/orders/{order_id}/cancel")!;
   assert.equal(cancel.idempotent, true);
   assert.deepEqual(cancel.statuses.sort(), [200, 404, 409]);
-  assert.deepEqual(cancel.toolsets["db-read"], ["get_order"]);
-  assert.deepEqual(cancel.toolsets["db-write"], ["cancel_order"]);
+  assert.deepEqual(cancel.toolsets["db-read"], ["read_tool"]);
+  assert.deepEqual(cancel.toolsets["db-write"], ["write_tool"]);
   const schema200 = cancel.schemas[200]!;
   const statusField = schema200.find((f) => f.name === "status")!;
   assert.equal(statusField.type, "literal");

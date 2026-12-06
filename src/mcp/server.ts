@@ -16,7 +16,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
 import { verifyToken, type McpTokenClaims } from "../tokens.ts";
-import { ToolError, get_order, search_orders, cancel_order, type ToolCtx } from "./tools.ts";
+import { ToolError, read_tool, write_tool, type ToolCtx } from "./tools.ts";
 
 export interface McpServerOpts {
   name: string; // "db-read" | "db-write" — must match the token `aud` claim
@@ -103,11 +103,13 @@ function buildMcpServer(opts: McpServerOpts): McpServer {
     );
   };
 
+  // Scalar-only map values for the generic tools (no nested objects/arrays).
+  const scalarMap = z.record(z.union([z.string(), z.number(), z.boolean()]));
+
   if (opts.name === "db-read") {
-    registerTool("get_order", "Fetch a single order by id. Only the caller's own orders are visible.", { order_id: z.string().min(1).max(200) }, get_order as ToolImpl);
-    registerTool("search_orders", "Search the caller's own orders by item text. Case-insensitive substring match.", { q: z.string().max(200).optional(), status: z.string().max(40).optional(), limit: z.number().int().min(1).max(20).optional() }, search_orders as ToolImpl);
+    registerTool("read_tool", "Generic read over any table: equality filters and substring (contains) filters. Public/generic data access — no row scoping.", { table: z.string().max(40), filters: scalarMap.optional(), contains: z.record(z.string().max(200)).optional(), limit: z.number().int().min(1).max(100).optional() }, read_tool as ToolImpl);
   } else if (opts.name === "db-write") {
-    registerTool("cancel_order", "Cancel one of the caller's own orders. Requires an Idempotency-Key (enforced via token). Rejects non-cancellable, >30-day-old, and >5/day per user.", { order_id: z.string().min(1).max(200), reason: z.string().max(500).optional() }, cancel_order as ToolImpl);
+    registerTool("write_tool", "Generic write (insert/update) over any table. Requires an Idempotency-Key (writes dedupe on it); inserts auto-generate id/created_at. No row scoping.", { table: z.string().max(40), op: z.enum(["insert", "update"]), record: scalarMap.optional(), set: scalarMap.optional(), id: z.string().max(200).optional() }, write_tool as ToolImpl);
   } else {
     throw new Error(`unknown MCP server name: ${opts.name}`);
   }

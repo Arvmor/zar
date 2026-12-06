@@ -15,7 +15,7 @@ writes are in scope for this prototype.
 | Agent tool loop (manual loop; client-side for the MVP) | `src/glue/agent.ts` | §3 step 6, §8.4 |
 | LLM provider abstraction (real: Anthropic SDK; mock: tests) | `src/glue/llm.ts` | §13 |
 | Per-request Ed25519 MCP tokens | `src/tokens.ts` | §6.3 |
-| MCP servers (`db-read` read-only DB role, `db-write` command-style tools) | `src/mcp/server.ts`, `src/mcp/tools.ts` | §6, §7.4 |
+| MCP servers (`db-read` read-only DB role, `db-write`; generic `read_tool`/`write_tool`) | `src/mcp/server.ts`, `src/mcp/tools.ts` | §6, §7.4 |
 | Response validation against route schemas | `src/validate.ts` | §5.2 |
 | Seed script | `scripts/seed.ts` | — |
 | Invariant tests (MCP layer, hostile args, no agent) | `test/invariants.test.ts` | §11 |
@@ -62,6 +62,26 @@ real money in live mode — that's the experiment.
 - **Two-layer default-deny is implemented**: glue allowlist (layer 1) and
   MCP-side token scope checks (layer 2). The invariant tests prove layer 2
   holds even when layer 1 is bypassed.
+- **Public, generic MCP tools only (prototype decision 2026-12-06)**: the
+  bespoke per-route tools (`get_order`, `search_orders`, `cancel_order`) were
+  retired; the only tools are the generic `read_tool` / `write_tool`, modelled
+  on a public SQLite MCP: **any table is addressable, there is no tenancy
+  scoping, no table allowlist and no rate caps.** New routes are served by the
+  generic tools with no new MCP code (`POST /orders` was added that way). This
+  deliberately deviates from the SPEC §6.1 hard rule ("no generic tools") and
+  from §7.4 — and it means the SPEC's kill criterion ("any cross-tenant read
+  that token scoping can't structurally prevent") is now *by design*: row
+  visibility is enforced only by LOGIC.md prose, which is advisory. What the
+  generic layer still enforces deterministically: parameterized access with
+  table/column names validated against the schema (no raw-SQL path),
+  Idempotency-Key requirement + dedupe on `(sub, route, idem, op)`, schema
+  constraints (NOT NULL/UNIQUE/FK), and server-generated UUID `id` /
+  `created_at` on inserts. What is prose-only now: tenancy, state machines,
+  the 30-day cancel rule, per-user caps, and the refund-queue / email-outbox
+  side effects the retired `cancel_order` performed (the tables still exist and
+  are reachable via the generic tools, but nothing writes them automatically).
+  `test/generic-tools.test.ts` pins both the enforced set and the
+  deliberately-unenforced semantics.
 
 ## TODO
 

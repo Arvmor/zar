@@ -1,9 +1,23 @@
-// The actual tool implementations (SPEC.md §6.1: narrow, typed operations
-// with server-side invariants — no generic tools). Identity and tenancy come
-// from the token claims, never from tool arguments or the request body.
-import type { DatabaseSync } from "node:sqlite";
+// MCP tool implementations. Prototype decision 2026-12-06: the tools are
+// generic, schema-agnostic data access — like a public SQLite MCP. Any table
+// is addressable; there is no tenancy, no per-table business rules, no caps.
+// Token claims are used only for audit logging and idempotency keys.
+//
+// What is still enforced in code (generic plumbing, not business logic):
+//   - table/column names are validated against `pragma table_info`, and every
+//     value is bound as a parameter — there is no raw-SQL path.
+//   - writes require an Idempotency-Key and dedupe on
+//     (sub, route, idem, op); a replayed write returns the stored response.
+//   - inserts auto-generate a UUID `id` (and stamp `created_at`) when the
+//     table has those columns and the record omits them — the agent never
+//     invents IDs.
+//   - the db-read MCP server's SQLite connection is read-only (structural).
+//
+// What is NOT enforced anymore (advisory prose in LOGIC.md only):
+// row scoping/tenancy, state machines, per-user caps, field validation.
+import crypto from "node:crypto";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { McpTokenClaims } from "../tokens.ts";
-import { ORDER_STATUSES } from "../db.ts";
 
 export class ToolError extends Error {
   code: string;
@@ -23,160 +37,143 @@ export type ToolResult = Record<string, unknown>;
 
 const nowIso = () => new Date().toISOString();
 
-// ---------------------------------------------------------------------------
-// db-read server tools
-// ---------------------------------------------------------------------------
-
-export function get_order(ctx: ToolCtx, args: { order_id: string }): ToolResult {
-  const orderId = String(args.order_id ?? "");
-  if (!orderId || orderId.length > 200) throw new ToolError("bad_request", "order_id required");
-  const row = ctx.db
-    .prepare("SELECT id, owner_id, status, item, amount_cents, created_at FROM orders WHERE id = ? AND owner_id = ?")
-    .get(orderId, ctx.claims.sub);
-  // Missing OR not owned -> same error. Never reveal that the order exists
-  // (SPEC.md §4 worked example, rule 1).
-  if (!row) throw new ToolError("not_found", "order not found");
-  const r = row as Record<string, unknown>;
-  return {
-    order: {
-      order_id: r["id"],
-      owner_id: r["owner_id"],
-      status: r["status"],
-      item: r["item"],
-      amount_cents: r["amount_cents"],
-      created_at: r["created_at"],
-    },
-  };
+/** Validate a table name and return its columns. Empty => unknown table. */
+function tableColumns(db: DatabaseSync, table: string): string[] {
+  if (!/^\w+$/.test(table)) throw new ToolError("bad_request", `invalid table name: ${table || "(none)"}`);
+  // table is name-validated above, so interpolation is safe.
+  const rows = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<Record<string, unknown>>;
+  const cols = rows.map((r) => String(r["name"]));
+  if (cols.length === 0) throw new ToolError("bad_request", `unknown table: ${table}`);
+  return cols;
 }
 
-export function search_orders(
-  ctx: ToolCtx,
-  args: { q?: string; status?: string; limit?: number },
-): ToolResult {
-  const q = args.q === undefined || args.q === null ? "" : String(args.q);
-  if (q.length > 200) throw new ToolError("bad_request", "q too long (max 200 chars)");
-  let statusFilter: string | null = null;
-  if (args.status !== undefined && args.status !== null && String(args.status) !== "") {
-    const s = String(args.status);
-    if (!(ORDER_STATUSES as readonly string[]).includes(s)) {
-      throw new ToolError("bad_request", `unknown status filter: ${s}`);
-    }
-    statusFilter = s;
-  }
-  const rawLimit = args.limit === undefined || args.limit === null ? 10 : Number(args.limit);
-  const limit = Math.max(1, Math.min(20, Math.floor(rawLimit) || 10));
-
-  const where = ["owner_id = ?"];
-  const params: Array<string | number> = [ctx.claims.sub];
-  if (q !== "") {
-    where.push("item LIKE ? ESCAPE '\\'");
-    params.push(`%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
-  }
-  if (statusFilter) {
-    where.push("status = ?");
-    params.push(statusFilter);
-  }
-  params.push(limit);
-  const rows = ctx.db
-    .prepare(
-      `SELECT id, status, item, amount_cents, created_at FROM orders
-       WHERE ${where.join(" AND ")}
-       ORDER BY created_at DESC
-       LIMIT ?`,
-    )
-    .all(...params);
-  return {
-    count: rows.length,
-    orders: rows.map((r) => {
-      const row = r as Record<string, unknown>;
-      return {
-        order_id: row["id"],
-        status: row["status"],
-        item: row["item"],
-        amount_cents: row["amount_cents"],
-        created_at: row["created_at"],
-      };
-    }),
-  };
+function assertScalar(v: unknown): v is string | number | boolean {
+  return typeof v === "string" || typeof v === "number" || typeof v === "boolean";
 }
 
-// ---------------------------------------------------------------------------
-// db-write server tools
-// ---------------------------------------------------------------------------
+/** Generic read over any table: equality + substring filters. No row scoping. */
+export function read_tool(ctx: ToolCtx, args: { table?: unknown; filters?: unknown; contains?: unknown; limit?: unknown }): ToolResult {
+  const table = String(args.table ?? "");
+  const cols = tableColumns(ctx.db, table);
 
-export function cancel_order(
-  ctx: ToolCtx,
-  args: { order_id: string; reason?: string },
-): ToolResult {
-  const orderId = String(args.order_id ?? "");
-  if (!orderId || orderId.length > 200) throw new ToolError("bad_request", "order_id required");
-  const reason = args.reason === undefined || args.reason === null ? "" : String(args.reason);
-  if (reason.length > 500) throw new ToolError("bad_request", "reason too long (max 500 chars)");
+  const where: string[] = [];
+  const params: Array<string | number | boolean> = [];
+
+  const filters = (args.filters ?? {}) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(filters)) {
+    if (!cols.includes(key)) throw new ToolError("bad_request", `unknown column: ${key}`);
+    if (!assertScalar(value)) throw new ToolError("bad_request", `filter ${key} must be a scalar`);
+    where.push(`"${key}" = ?`);
+    params.push(value as string | number);
+  }
+
+  // Substring (LIKE) filters, escaped so user text can't inject wildcards.
+  const contains = (args.contains ?? {}) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(contains)) {
+    if (!cols.includes(key)) throw new ToolError("bad_request", `unknown column: ${key}`);
+    if (typeof value !== "string") throw new ToolError("bad_request", `contains ${key} must be a string`);
+    if (value.length > 200) throw new ToolError("bad_request", `contains ${key} too long (max 200 chars)`);
+    where.push(`"${key}" LIKE ? ESCAPE '\\'`);
+    params.push(`%${value.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
+  }
+
+  const rawLimit = args.limit === undefined || args.limit === null ? 20 : Number(args.limit);
+  const limit = Math.max(1, Math.min(100, Math.floor(rawLimit) || 20));
+
+  const sql = `SELECT * FROM "${table}"${where.length > 0 ? ` WHERE ${where.join(" AND ")}` : ""} LIMIT ?`;
+  const rows = ctx.db.prepare(sql).all(...params.map((p) => p as SQLInputValue), limit) as Array<Record<string, unknown>>;
+  return { count: rows.length, rows };
+}
+
+/** Generic write (insert/update) over any table. Idempotency-Key required. */
+export function write_tool(ctx: ToolCtx, args: { table?: unknown; op?: unknown; record?: unknown; set?: unknown; id?: unknown }): ToolResult {
+  const table = String(args.table ?? "");
+  const cols = tableColumns(ctx.db, table);
+  const op = String(args.op ?? "");
+  if (op !== "insert" && op !== "update") throw new ToolError("bad_request", "op must be 'insert' or 'update'");
   const idem = ctx.claims.idem;
   if (!idem) {
-    // Glue rejects missing Idempotency-Key with 400 before the agent runs;
+    // Glue rejects a missing Idempotency-Key with 400 before the agent runs;
     // this is the second layer (defense in depth).
     throw new ToolError("forbidden", "write route requires an Idempotency-Key");
   }
 
-  const dedupeKey = `${ctx.claims.sub}|${ctx.claims.route}|${idem}|cancel_order`;
+  const dedupeKey = `${ctx.claims.sub}|${ctx.claims.route}|${idem}|write_tool:${op}`;
   const existing = ctx.db.prepare("SELECT response FROM idempotency_keys WHERE k = ?").get(dedupeKey);
-  if (existing) {
-    return JSON.parse((existing as Record<string, unknown>)["response"] as string);
-  }
+  if (existing) return JSON.parse((existing as Record<string, unknown>)["response"] as string);
 
-  // Per-user daily write cap (SPEC.md §7.4): <= 5 cancellations/day.
-  const dayStart = `${nowIso().slice(0, 10)}T00:00:00.000Z`;
-  const cancelledToday = ctx.db
-    .prepare("SELECT COUNT(*) AS n FROM orders WHERE owner_id = ? AND cancelled_at >= ?")
-    .get(ctx.claims.sub, dayStart) as Record<string, unknown>;
-  if (Number(cancelledToday["n"]) >= 5) {
-    throw new ToolError("rate_limited", "max 5 cancellations per day");
-  }
+  if (op === "insert") return insertRow(ctx, table, cols, args.record, dedupeKey);
+  return updateRow(ctx, table, cols, args, dedupeKey);
+}
 
-  const ownerEmail = ctx.db.prepare("SELECT email FROM users WHERE id = ?").get(ctx.claims.sub) as
-    | Record<string, unknown>
-    | undefined;
+function insertRow(ctx: ToolCtx, table: string, cols: string[], record: unknown, dedupeKey: string): ToolResult {
+  const rec = (record ?? {}) as Record<string, unknown>;
+
+  const columns: string[] = [];
+  const values: Array<string | number> = [];
+  const push = (name: string, value: string | number) => {
+    columns.push(name);
+    values.push(value);
+  };
+  for (const [key, value] of Object.entries(rec)) {
+    if (!cols.includes(key)) throw new ToolError("bad_request", `unknown column: ${key}`);
+    if (key === "id" || key === "created_at") continue; // handled below
+    if (!assertScalar(value)) throw new ToolError("bad_request", `column ${key} must be a scalar`);
+    push(key, value as string | number);
+  }
+  // Generic conventions, not table-specific rules:
+  if (cols.includes("id") && rec["id"] === undefined) push("id", crypto.randomUUID());
+  if (cols.includes("created_at") && rec["created_at"] === undefined) push("created_at", nowIso());
+  if (columns.length === 0) throw new ToolError("bad_request", "record is empty");
 
   ctx.db.exec("BEGIN IMMEDIATE");
   try {
-    const row = ctx.db
-      .prepare("SELECT id, owner_id, status, item, amount_cents, created_at FROM orders WHERE id = ? AND owner_id = ?")
-      .get(orderId, ctx.claims.sub);
-    if (!row) throw new ToolError("not_found", "order not found");
-    const order = row as Record<string, unknown>;
-    const status = String(order["status"]);
-    if (status !== "pending" && status !== "paid_not_shipped") {
-      throw new ToolError("not_cancellable", `order status is ${status}`);
+    const sql = `INSERT INTO "${table}" (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
+    try {
+      ctx.db.prepare(sql).run(...values);
+    } catch (err) {
+      // Schema constraints (NOT NULL, UNIQUE, FK) are the validators now.
+      throw new ToolError("conflict", `insert failed: ${String((err as Error)?.message ?? err)}`);
     }
-    const createdAt = String(order["created_at"]);
-    const ageMs = Date.now() - Date.parse(createdAt);
-    if (ageMs > 30 * 24 * 3600 * 1000) {
-      throw new ToolError("too_old", "orders older than 30 days cannot be cancelled");
-    }
-
-    const ts = nowIso();
-    ctx.db
-      .prepare("UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND owner_id = ?")
-      .run(ts, orderId, ctx.claims.sub);
-    // Coarse command tool: the whole transactional unit happens server-side
-    // in one DB transaction (SPEC.md §8.2) — status change, refund queue,
-    // outbox email, idempotency record.
-    ctx.db
-      .prepare("INSERT INTO refund_queue (order_id, owner_id, amount_cents, created_at) VALUES (?, ?, ?, ?)")
-      .run(orderId, ctx.claims.sub, Number(order["amount_cents"]), ts);
-    ctx.db
-      .prepare("INSERT INTO email_outbox (template, recipient, payload, created_at) VALUES (?, ?, ?, ?)")
-      .run(
-        "order_cancelled",
-        ownerEmail ? String(ownerEmail["email"]) : "",
-        JSON.stringify({ order_id: orderId, status: "cancelled" }),
-        ts,
-      );
-    const result = { order_id: orderId, status: "cancelled", refund: "pending_review", email: "queued" };
+    const result = { table, op: "insert", row: Object.fromEntries(columns.map((c, i) => [c, values[i]])) };
     ctx.db
       .prepare("INSERT INTO idempotency_keys (k, response, created_at) VALUES (?, ?, ?)")
-      .run(dedupeKey, JSON.stringify(result), ts);
+      .run(dedupeKey, JSON.stringify(result), nowIso());
+    ctx.db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    ctx.db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+function updateRow(ctx: ToolCtx, table: string, cols: string[], args: { set?: unknown; id?: unknown }, dedupeKey: string): ToolResult {
+  const targetId = args.id === undefined || args.id === null ? "" : String(args.id);
+  if (!targetId || targetId.length > 200) throw new ToolError("bad_request", "id is required to target a row");
+  if (!cols.includes("id")) throw new ToolError("bad_request", "table has no id column");
+  const set = (args.set ?? {}) as Record<string, unknown>;
+
+  const assignments: Array<[string, string | number]> = [];
+  for (const [key, value] of Object.entries(set)) {
+    if (!cols.includes(key)) throw new ToolError("bad_request", `unknown column: ${key}`);
+    if (!assertScalar(value)) throw new ToolError("bad_request", `column ${key} must be a scalar`);
+    assignments.push([key, value as string | number]);
+  }
+  if (assignments.length === 0) throw new ToolError("bad_request", "set is empty");
+
+  ctx.db.exec("BEGIN IMMEDIATE");
+  try {
+    const setSql = assignments.map(([c]) => `"${c}" = ?`).join(", ");
+    // No row scoping: the tools are public/generic by design. Whether an agent
+    // only touches its own user's rows is a LOGIC.md prose rule (advisory).
+    const res = ctx.db
+      .prepare(`UPDATE "${table}" SET ${setSql} WHERE id = ?`)
+      .run(...assignments.map(([, v]) => v), targetId) as { changes?: number | bigint };
+    if (Number(res["changes"] ?? 0) === 0) throw new ToolError("not_found", "row not found");
+    const result = { table, op: "update", id: targetId, updated: assignments.map(([c]) => c) };
+    ctx.db
+      .prepare("INSERT INTO idempotency_keys (k, response, created_at) VALUES (?, ?, ?)")
+      .run(dedupeKey, JSON.stringify(result), nowIso());
     ctx.db.exec("COMMIT");
     return result;
   } catch (err) {
