@@ -63,6 +63,12 @@ real money in live mode — that's the experiment.
   MCP-side token scope checks (layer 2). The invariant tests prove layer 2
   holds even when layer 1 is bypassed.
 
+## TODO
+
+- [ ] **Result caching for read routes** — cache `(route_id, user_id, params, body-hash) → response` in SQLite with a short TTL (e.g. 30s), or invalidate on write to that user's rows. Collapses load-testing and golden-suite N-run latency to near-zero after the first call; makes the SPEC §10 cost table honest for reads. Opt-in as a route `mode: cached`.
+- [ ] **Per-route LOGIC.md slices** — split `LOGIC.md` into per-route files (SPEC open question #4). Shrinks the system prompt from ~8k to ~1k tokens on simple routes (~3× cost reduction per the SPEC §10 formula); only agent routes pay.
+- [ ] **Model tiering per route** — add a `model:` field to route header blocks; Haiku for fuzzy-but-simple routes (e.g. `search`), Opus only where proven necessary. Extends the existing snapshot pin to be per-route.
+
 ## Deferred (per prototype decision 2026-12-05)
 
 Public HTTPS exposure / egress IP allowlisting, real auth (OIDC), KMS key
