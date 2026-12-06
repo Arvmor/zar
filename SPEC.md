@@ -470,6 +470,20 @@ cost ≈ T × (S × p_cached + D × p_in) + O × p_out
 - p95 latency >15s, or measured cost per request >3× the estimate.
 - We find we have to move most of the logic into MCP tools to reach the targets. That means we should build alternative (c) instead.
 
+## 15. Example AWS helpful features
+
+| Layer | AWS product | Why |
+|---|---|---|
+| Edge | **CloudFront + AWS WAF** | Rate rules, body-size limits and bot filtering before anything reaches the agent. Every request costs real money, so blocking junk here matters more than usual. |
+| Load balancer + auth | **ALB** with built-in **Cognito/OIDC authentication** | Replaces oauth2-proxy. The ALB verifies the user and forwards identity headers to nginx. Lock nginx's security group to the ALB only, so nobody can spoof those headers. |
+| Glue | **ECS on Fargate** | Runs the nginx + njs container. No servers to manage. |
+| Model + agent loop | **Claude Platform on AWS** | Includes the MCP connector (beta), so the server-side tool loop works unchanged. AWS handles authentication (SigV4 or API key), IAM access control and billing. Anthropic operates it, so data is processed outside the AWS boundary. |
+| Tools | **Bedrock AgentCore Gateway** | One MCP endpoint in front of Lambda functions, OpenAPI specs, Smithy models or existing MCP servers. JWT inbound auth through Cognito or another OAuth 2.0 provider. |
+| Data / side effects | **Aurora or DynamoDB**, **SES** for email | Reached only through narrow Lambda tools, never raw DB access. |
+| Secrets | **Secrets Manager** | Injected into the Fargate task as environment variables. |
+| Audit / observability | **CloudWatch Logs + CloudTrail** | njs logs every envelope and response. CloudTrail records requests made to Claude Platform on AWS. |
+| Cost control | **AWS Budgets + Cost Anomaly Detection** | A prompt-injection loop or a traffic spike shows up on the bill before it shows up anywhere else. |
+
 ---
 
 ## Decision needed
