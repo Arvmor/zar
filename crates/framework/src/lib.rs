@@ -4,3 +4,11 @@
 //! wires these modules together; nothing here knows about a specific adopter.
 
 #![doc = include_str!("../../../docs/ARCHITECTURE.md")]
+
+pub mod agent;
+pub mod config;
+pub mod envelope;
+pub mod httperr;
+pub mod ingress;
+pub mod jev;
+pub mod respond;

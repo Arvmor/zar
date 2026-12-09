@@ -14,8 +14,12 @@ license = "MIT OR Apache-2.0"
 # Async runtime
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "net", "io-util"] }
 # HTTP server
-axum = "0.8"
+axum = { version = "0.8", features = ["macros"] }
 tower-http = { version = "0.7", features = ["limit", "request-id", "trace", "catch-panic", "timeout"] }
+# Body-limit error classification (axum::body::to_bytes surfaces LengthLimitError as its source)
+http-body-util = "0.1"
+# Service combinators for in-test router calls (already in the tree via axum/tower-http)
+tower = { version = "0.5", features = ["util"] }
 # HTTP client (no OpenSSL: static musl builds stay simple)
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # JSON
@@ -25,6 +29,10 @@ serde_json = "1"
 serde_norway = "0.9"
 # JSON Schema validation
 jsonschema = "0.65"
+# Regexes for JEV stub rule files (path patterns)
+regex = "1"
+# Base64 body encoding in the envelope contract
+base64 = "0.22"
 # MCP (official Rust SDK); each crate enables only the features it uses
 rmcp = { version = "3", default-features = false }
 # AWS

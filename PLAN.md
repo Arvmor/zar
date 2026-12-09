@@ -284,11 +284,11 @@ Phase 1 builds the adapter's request path end to end, with the agent replaced by
 
 **Done when**
 
-- [ ] Table-driven tests cover the envelope for GET with repeated query keys, JSON POST, form POST, binary upload, empty body.
-- [ ] A JEV reject returns its status with no call to the runner (asserted with a mock runner).
-- [ ] JEV timeout returns 503 `jev_unavailable`.
-- [ ] Oversized body returns 413; a panic in the handler returns 500 and the server keeps serving.
-- [ ] Disallowed response headers from `respond` are dropped and logged.
+- [x] Table-driven tests cover the envelope for GET with repeated query keys, JSON POST, form POST, binary upload, empty body.
+- [x] A JEV reject returns its status with no call to the runner (asserted with a mock runner).
+- [x] JEV timeout returns 503 `jev_unavailable`.
+- [x] Oversized body returns 413; a panic in the handler returns 500 and the server keeps serving.
+- [x] Disallowed response headers from `respond` are dropped and logged.
 
 ## Phase 2: LLM client and agent runner
 

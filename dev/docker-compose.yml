@@ -53,6 +53,11 @@ services:
       LLM_MODEL: ${LLM_MODEL:-mock-model}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
       MCP_SERVERS: ${MCP_SERVERS:-items=http://sample-items:9001/mcp}
+      LOGIC_PATH: /app/logic/LOGIC.md
+    volumes:
+      # The adopter's logic file is mounted, never baked in (PLAN.md §Phase 1:
+      # LOGIC.md is the adopter's behavior source).
+      - ../examples/items-api/LOGIC.md:/app/logic/LOGIC.md:ro
     ports:
       - "8080:8080"
     depends_on:
