@@ -11,9 +11,13 @@
 use std::sync::Arc;
 
 use regex::Regex;
+use serde_json::json;
 
-use crate::config::{JevConfig, JevMode};
+use crate::config::{JevConfig, JevMode, LlmConfig};
 use crate::envelope::Envelope;
+use crate::llm::openai::{OpenAiProvider, RetryPolicy};
+use crate::llm::{ChatMessage, ChatRequest, ChatTool, Provider, ToolChoice};
+use crate::prompt::{DEFAULT_JEV_PROMPT, verdict_tool};
 
 /// The gate's decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,12 +62,12 @@ pub enum GateKind {
 impl GateKind {
     /// Build the gate from config: stub rules load eagerly (bad regex is a
     /// startup failure, not a per-request one).
-    pub fn from_config(cfg: &JevConfig) -> Result<Self, String> {
-        match cfg.mode {
+    pub fn from_config(jev: &JevConfig, llm: &LlmConfig) -> Result<Self, String> {
+        match jev.mode {
             JevMode::Stub => Ok(GateKind::Stub(Arc::new(StubGate::new(
-                cfg.rules_path.as_deref(),
+                jev.rules_path.as_deref(),
             )?))),
-            JevMode::Model => Ok(GateKind::Model(Arc::new(ModelGate::new(cfg.clone())))),
+            JevMode::Model => Ok(GateKind::Model(Arc::new(ModelGate::new(jev, llm)?))),
         }
     }
 
@@ -146,23 +150,98 @@ impl Gate for StubGate {
     }
 }
 
-/// Model-backed gate. Phase 2 supplies the provider client; until then every
-/// check fails with [`JevError::Unavailable`], which the caller maps per
-/// `JEV_FAIL_MODE` (fail closed → 503).
-#[derive(Debug)]
+/// JEV verdict output tokens. The verdict is a three-field object; this is
+/// generous and not configurable (it is not part of the env contract).
+const JEV_MAX_TOKENS: u64 = 256;
+
+/// Model-backed gate: the same provider client as the agent, pointed at
+/// `JEV_MODEL` with the `verdict` tool forced. Every failure mode maps to
+/// [`JevError::Unavailable`], which the caller fails closed (503).
 pub struct ModelGate {
-    #[allow(dead_code)]
-    cfg: JevConfig,
+    provider: Arc<OpenAiProvider>,
+    system: String,
+    verdict_tool: ChatTool,
 }
 
 impl ModelGate {
-    pub fn new(cfg: JevConfig) -> Self {
-        Self { cfg }
+    /// `jev.model` is required in model mode (config validation enforces it);
+    /// the JEV prompt comes from `JEV_PROMPT_PATH` or the built-in default.
+    pub fn new(jev: &JevConfig, llm: &LlmConfig) -> Result<Self, String> {
+        let model = jev
+            .model
+            .clone()
+            .ok_or_else(|| "JEV_MODEL is required when JEV_MODE=model".to_string())?;
+        let provider = OpenAiProvider::new(llm, RetryPolicy::default())
+            .map_err(|e| format!("building the JEV provider: {e}"))?
+            .with_model(model);
+        let system = match &jev.prompt_path {
+            Some(path) => std::fs::read_to_string(path)
+                .map_err(|e| format!("reading JEV prompt {path:?}: {e}"))?,
+            None => DEFAULT_JEV_PROMPT.to_string(),
+        };
+        Ok(Self {
+            provider: Arc::new(provider),
+            system,
+            verdict_tool: verdict_tool(),
+        })
     }
 
-    async fn check_model(&self, _env: &Envelope) -> Result<Verdict, JevError> {
-        Err(JevError::Unavailable {
-            reason: "JEV model mode lands in Phase 2 (LLM client)".to_string(),
+    async fn check_model(&self, env: &Envelope) -> Result<Verdict, JevError> {
+        let request = ChatRequest {
+            model: self.provider.model().to_string(),
+            messages: vec![
+                ChatMessage::system_text(self.system.clone()),
+                ChatMessage::user_text(trimmed_envelope(env)),
+            ],
+            tools: vec![self.verdict_tool.clone()],
+            tool_choice: ToolChoice::forced("verdict"),
+            temperature: 0.0,
+            max_tokens: JEV_MAX_TOKENS,
+        };
+        let response =
+            self.provider
+                .complete(request)
+                .await
+                .map_err(|e| JevError::Unavailable {
+                    reason: e.to_string(),
+                })?;
+
+        let call = response
+            .choices
+            .first()
+            .and_then(|c| c.message.tool_calls.as_ref())
+            .and_then(|calls| calls.iter().find(|c| c.function.name == "verdict"))
+            .ok_or_else(|| JevError::Unavailable {
+                reason: "provider response carried no verdict tool call".to_string(),
+            })?;
+
+        let args: serde_json::Value =
+            serde_json::from_str(&call.function.arguments).map_err(|e| JevError::Unavailable {
+                reason: format!("verdict arguments did not parse: {e}"),
+            })?;
+        let allow = args
+            .get("allow")
+            .and_then(serde_json::Value::as_bool)
+            .ok_or_else(|| JevError::Unavailable {
+                reason: "verdict arguments missing 'allow'".to_string(),
+            })?;
+
+        Ok(if allow {
+            Verdict::Allow
+        } else {
+            // The contract enum is [400, 403, 404, 429]; anything else
+            // collapses to the default 404.
+            let status = args
+                .get("status")
+                .and_then(serde_json::Value::as_u64)
+                .map(|s| s as u16)
+                .filter(|s| matches!(s, 400 | 403 | 404 | 429))
+                .unwrap_or(404);
+            let reason = args
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            Verdict::Reject { status, reason }
         })
     }
 }
@@ -171,6 +250,33 @@ impl Gate for ModelGate {
     async fn check(&self, env: &Envelope) -> Result<Verdict, JevError> {
         self.check_model(env).await
     }
+}
+
+/// The trimmed envelope the JEV model sees (PLAN.md §Contracts): method,
+/// path, query, headers, and the first 2 KB of the body.
+fn trimmed_envelope(env: &Envelope) -> String {
+    let body = env
+        .body
+        .as_ref()
+        .and_then(|b| serde_json::to_string(b).ok());
+    let body = body.map(|text| {
+        if text.len() <= 2048 {
+            return text;
+        }
+        let mut end = 2048;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}…[truncated]", &text[..end])
+    });
+    json!({
+        "method": env.method,
+        "path": env.path,
+        "query": env.query,
+        "headers": env.headers,
+        "body": body,
+    })
+    .to_string()
 }
 
 /// Apply the JEV timeout and fail-closed handling around a gate check.

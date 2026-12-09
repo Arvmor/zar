@@ -89,7 +89,7 @@ impl Runner for MockRunner {
 }
 
 fn make_app<R: Runner>(cfg: Config, runner: R, ready: bool) -> axum::Router {
-    let gate = GateKind::from_config(&cfg.jev).expect("gate");
+    let gate = GateKind::from_config(&cfg.jev, &cfg.llm).expect("gate");
     let state = Arc::new(AppState {
         cfg: Arc::new(cfg),
         gate,
@@ -176,11 +176,16 @@ async fn jev_reject_returns_status_without_calling_runner() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Fail-closed: JEV in model mode (unavailable until Phase 2) → 503.
+/// Fail-closed: JEV in model mode pointed at a dead port → 503. (The
+/// provider client is real now; the dead base URL keeps this test offline.)
 #[tokio::test]
 async fn jev_unavailable_fails_closed_with_503() {
     let app = make_app(
-        test_config(&[("JEV_MODE", "model"), ("JEV_MODEL", "small-model")]),
+        test_config(&[
+            ("JEV_MODE", "model"),
+            ("JEV_MODEL", "small-model"),
+            ("LLM_BASE_URL", "http://127.0.0.1:1"),
+        ]),
         MockRunner::new(),
         true,
     );

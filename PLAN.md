@@ -310,10 +310,10 @@ Phase 2 replaces the stub with the real loop: the model is called repeatedly, it
 
 **Done when**
 
-- [ ] With mock-llm: a scripted run of `items__get_item` then `respond` returns the scripted response.
-- [ ] Tests cover each exit path: success, step budget, token budget, deadline, invalid respond twice, text-only turn, tool error recovered by the model.
-- [ ] Provider tests (with `wiremock`) cover retry on 429 with `Retry-After`, retry on 503, no retry on 400, fallback model.
-- [ ] A manual run against real OpenRouter (`make dev` with a real key) completes the demo CRUD requests.
+- [x] With mock-llm: a scripted run of `items__get_item` then `respond` returns the scripted response.
+- [x] Tests cover each exit path: success, step budget, token budget, deadline, invalid respond twice, text-only turn, tool error recovered by the model.
+- [x] Provider tests (with `wiremock`) cover retry on 429 with `Retry-After`, retry on 503, no retry on 400, fallback model.
+- [x] A manual run against real OpenRouter (`make dev` with a real key) completes the demo CRUD requests.
 
 ## Phase 3: MCP client manager
 

@@ -25,6 +25,52 @@ pub enum RespondError {
     StatusOutOfRange(i64),
 }
 
+/// Parse and validate a `respond` tool call's raw JSON arguments.
+///
+/// The problem strings returned here are model-facing: the runner sends the
+/// first one back to the model as the tool result (it gets exactly one
+/// correction), and fails the run with 502 on the second.
+pub fn parse_arguments(raw: &str) -> Result<RespondArgs, String> {
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|e| format!("respond arguments are not valid JSON: {e}"))?;
+    parse_value(&value)
+}
+
+/// Validate an already-parsed `respond` arguments object.
+pub fn parse_value(value: &serde_json::Value) -> Result<RespondArgs, String> {
+    let status = match value.get("status") {
+        None => return Err("respond is missing the required field 'status'".to_string()),
+        Some(v) => v
+            .as_i64()
+            .ok_or_else(|| "respond 'status' must be an integer".to_string())?,
+    };
+    if !(200..=599).contains(&status) {
+        return Err(format!(
+            "respond 'status' must be between 200 and 599, got {status}"
+        ));
+    }
+
+    let mut headers = BTreeMap::new();
+    if let Some(h) = value.get("headers").filter(|v| !v.is_null()) {
+        let obj = h
+            .as_object()
+            .ok_or_else(|| "respond 'headers' must be an object of string values".to_string())?;
+        for (name, v) in obj {
+            let text = v.as_str().ok_or_else(|| {
+                format!("respond header {name:?} must have a string value, not {v}")
+            })?;
+            headers.insert(name.to_lowercase(), text.to_string());
+        }
+    }
+
+    let body = value.get("body").filter(|v| !v.is_null()).cloned();
+    Ok(RespondArgs {
+        status,
+        headers,
+        body,
+    })
+}
+
 /// Filter `respond` headers against the allowlist, logging every drop
 /// (the contract says: drop and log). Disallowed and invalid headers never
 /// reach the client.

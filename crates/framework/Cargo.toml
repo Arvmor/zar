@@ -28,3 +28,4 @@ ulid = { workspace = true }
 [dev-dependencies]
 tokio = { workspace = true }
 tower = { workspace = true }
+wiremock = { workspace = true }

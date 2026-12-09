@@ -1,15 +1,18 @@
 //! The adapter binary: wires the framework modules into an HTTP server.
 //!
-//! Phase 1: config → LOGIC.md → JEV gate → ingress with the stub runner.
-//! Phase 2 swaps `StubRunner` for the real LLM loop behind the same trait.
+//! config → LOGIC.md → prompt (frozen) → JEV gate → ingress with the real
+//! agent loop ([`AgentRunner`]). MCP tools connect in Phase 3; until then
+//! tool calls come back as errors via [`EmptyExecutor`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use framework::agent::StubRunner;
 use framework::config::Config;
 use framework::ingress::{AppState, router};
 use framework::jev::GateKind;
+use framework::llm::openai::{OpenAiProvider, RetryPolicy};
+use framework::prompt::{Prompt, cache_control_enabled};
+use framework::runner::{AgentRunner, EmptyExecutor};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -41,7 +44,7 @@ async fn main() -> anyhow::Result<()> {
     };
     tracing::info!(bytes = logic.len(), version = ?cfg.logic.version, "LOGIC.md loaded");
 
-    let gate = match GateKind::from_config(&cfg.jev) {
+    let gate = match GateKind::from_config(&cfg.jev, &cfg.llm) {
         Ok(gate) => gate,
         Err(err) => {
             tracing::error!(error = %err, "JEV gate failed to start");
@@ -50,10 +53,39 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // The prompt is built once and frozen: identical bytes on every request,
+    // which is what provider-side prompt caching keys on.
+    let provider = match OpenAiProvider::new(&cfg.llm, RetryPolicy::default()) {
+        Ok(provider) => provider,
+        Err(err) => {
+            tracing::error!(error = %err, "LLM provider failed to start");
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    };
+    let prompt = Prompt::build(&logic, vec![], cache_control_enabled(&cfg.llm.model));
+    let tool_choice = match cfg.llm.tool_choice {
+        framework::config::ToolChoiceMode::Auto => framework::llm::ToolChoice::Auto,
+        framework::config::ToolChoiceMode::Required => framework::llm::ToolChoice::Required,
+    };
+    let runner = AgentRunner::new(
+        Arc::new(provider),
+        Arc::new(prompt),
+        Arc::new(EmptyExecutor),
+        cfg.budgets.clone(),
+        tool_choice,
+    );
+    tracing::info!(
+        model = %cfg.llm.model,
+        fallback = ?cfg.llm.fallback_model,
+        max_steps = cfg.budgets.max_steps,
+        "agent runner ready"
+    );
+
     let state = Arc::new(AppState {
         cfg: Arc::clone(&cfg),
         gate,
-        runner: Arc::new(StubRunner),
+        runner: Arc::new(runner),
         ready: AtomicBool::new(false),
     });
     state.ready.store(true, Ordering::Relaxed);

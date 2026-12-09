@@ -34,6 +34,15 @@ pub enum JevFailMode {
     Closed,
 }
 
+/// The loop's `tool_choice` mode. `auto` works for every model; `required`
+/// is stricter but some models reject it (Anthropic's thinking-mandatory
+/// models, e.g. the Claude 5 family, do not support forced tool choice).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolChoiceMode {
+    Auto,
+    Required,
+}
+
 /// The LLM provider (OpenAI-compatible chat completions; first target OpenRouter).
 #[derive(Debug, Clone)]
 pub struct LlmConfig {
@@ -41,6 +50,8 @@ pub struct LlmConfig {
     pub api_key: String,
     pub model: String,
     pub fallback_model: Option<String>,
+    /// `LLM_TOOL_CHOICE`: `auto` (default) or `required`.
+    pub tool_choice: ToolChoiceMode,
     /// USD per million tokens, for cost metrics (Phase 5).
     pub price_in: Option<f64>,
     pub price_out: Option<f64>,
@@ -208,11 +219,22 @@ impl Config {
         };
 
         // LLM
+        let tool_choice = match get("LLM_TOOL_CHOICE").as_deref() {
+            None | Some("auto") => ToolChoiceMode::Auto,
+            Some("required") => ToolChoiceMode::Required,
+            Some(other) => {
+                problems.borrow_mut().push(format!(
+                    "LLM_TOOL_CHOICE must be 'auto' or 'required', got {other:?}"
+                ));
+                ToolChoiceMode::Auto
+            }
+        };
         let llm = LlmConfig {
             base_url: string("LLM_BASE_URL", "https://openrouter.ai/api/v1").unwrap_or_default(),
             api_key: required("LLM_API_KEY").unwrap_or_default(),
             model: required("LLM_MODEL").unwrap_or_default(),
             fallback_model: get("LLM_FALLBACK_MODEL"),
+            tool_choice,
             price_in: get("LLM_PRICE_IN").and_then(|v| v.trim().parse().ok()),
             price_out: get("LLM_PRICE_OUT").and_then(|v| v.trim().parse().ok()),
             price_cached: get("LLM_PRICE_CACHED").and_then(|v| v.trim().parse().ok()),
@@ -451,6 +473,23 @@ mod tests {
                 .any(|e| e.contains("MAX_STEPS must be a positive integer"))
         );
         assert!(errs.iter().any(|e| e.contains("MCP_SERVERS name")));
+    }
+
+    #[test]
+    fn tool_choice_mode_parses() {
+        let mut vars = base_vars();
+        assert_eq!(
+            Config::from_map(&vars).unwrap().llm.tool_choice,
+            ToolChoiceMode::Auto
+        );
+        vars.insert("LLM_TOOL_CHOICE".into(), "required".into());
+        assert_eq!(
+            Config::from_map(&vars).unwrap().llm.tool_choice,
+            ToolChoiceMode::Required
+        );
+        vars.insert("LLM_TOOL_CHOICE".into(), "wat".into());
+        let errs = Config::from_map(&vars).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("LLM_TOOL_CHOICE")));
     }
 
     #[test]

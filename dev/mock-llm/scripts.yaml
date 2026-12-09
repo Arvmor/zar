@@ -4,13 +4,26 @@
 # Each entry matches an incoming request by envelope marker (the path or
 # method inside the JSON user message) and replays its `responses` in order,
 # cycling after the last one.
+#
+# Phase 2+: the runner needs the script to end in a `respond` tool call —
+# a text-only turn is nudged once and then fails the run with 502.
 
 - match:
     path: "/items"
   responses:
     - finish_reason: tool_calls
       tool_calls:
-        - name: items__list_items
-          arguments: { limit: 10 }
-    - finish_reason: stop
-      content: '{"status": 200, "body": {"items": []}}'
+        - name: items__get_item
+          arguments: { id: "demo-1" }
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: respond
+          arguments: { status: 200, body: { item: { id: "demo-1" } } }
+
+# Catch-all for every other path: the agent answers 404 in one turn.
+- match: {}
+  responses:
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: respond
+          arguments: { status: 404, body: { error: not_found } }
