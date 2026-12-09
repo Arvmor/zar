@@ -1,0 +1,18 @@
+[package]
+name = "agentctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Adopter CLI: init, dev, eval, validate"
+publish = false
+
+[[bin]]
+name = "agentctl"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+anyhow = { workspace = true }

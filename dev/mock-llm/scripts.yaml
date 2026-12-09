@@ -1,0 +1,16 @@
+# Default script for `make dev` / docker-compose: enough to exercise the
+# items CRUD example end to end without a real LLM.
+#
+# Each entry matches an incoming request by envelope marker (the path or
+# method inside the JSON user message) and replays its `responses` in order,
+# cycling after the last one.
+
+- match:
+    path: "/items"
+  responses:
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: items__list_items
+          arguments: { limit: 10 }
+    - finish_reason: stop
+      content: '{"status": 200, "body": {"items": []}}'

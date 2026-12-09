@@ -1,0 +1,63 @@
+# Local dev stack: adapter + sample-items MCP server + mock LLM + DynamoDB Local.
+# No cloud account, no real LLM. Usage: `make dev` (or docker compose directly).
+name: agent-backend
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local
+    command: ["-jar", "AmazonDynamoDB.jar", "-sharedDb"]
+    ports:
+      - "8000:8000"
+    volumes:
+      - dynamodb-data:/home/dynamodblocal/data
+
+  sample-items:
+    build: ../examples/mcp-servers/sample-items
+    environment:
+      TABLE_NAME: ${TABLE_NAME:-items}
+      PORT: "9001"
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
+    ports:
+      - "9001:9001"
+    depends_on:
+      - dynamodb
+
+  mock-llm:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        BIN: mock-llm
+    environment:
+      MOCK_SCRIPTS: /app/scripts.yaml
+      PORT: "8081"
+    volumes:
+      - ./mock-llm/scripts.yaml:/app/scripts.yaml:ro
+    ports:
+      - "8081:8081"
+
+  adapter:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        BIN: adapter
+    environment:
+      PORT: "8080"
+      # Phase 2+ consumes these; set now so the stack is realistic.
+      LLM_BASE_URL: http://mock-llm:8081/v1
+      LLM_API_KEY: mock-key
+      LLM_MODEL: ${LLM_MODEL:-mock-model}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      MCP_SERVERS: ${MCP_SERVERS:-items=http://sample-items:9001/mcp}
+    ports:
+      - "8080:8080"
+    depends_on:
+      - mock-llm
+      - sample-items
+
+volumes:
+  dynamodb-data:

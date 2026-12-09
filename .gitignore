@@ -1,7 +1,9 @@
-node_modules/
-data/
-traces/
-.env.local
+target/
+**/*.rs.bk
 *.db
 *.db-wal
 *.db-shm
+.env
+.env.local
+dev/.env
+node_modules/

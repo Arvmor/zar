@@ -1,0 +1,59 @@
+[workspace]
+resolver = "3"
+members = ["crates/framework", "crates/adapter", "crates/agentctl", "dev/mock-llm"]
+# Adopter-facing example MCP servers are standalone Cargo projects on purpose:
+# they model what an adopter writes for their own project.
+exclude = ["examples/mcp-servers/sample-items"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "net", "io-util"] }
+# HTTP server
+axum = "0.8"
+tower-http = { version = "0.7", features = ["limit", "request-id", "trace", "catch-panic", "timeout"] }
+# HTTP client (no OpenSSL: static musl builds stay simple)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# JSON
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# YAML (serde_yaml is archived; serde_norway is a maintained fork)
+serde_norway = "0.9"
+# JSON Schema validation
+jsonschema = "0.65"
+# MCP (official Rust SDK); each crate enables only the features it uses
+rmcp = { version = "3", default-features = false }
+# AWS
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-dynamodb = "1"
+# Logs
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# Errors
+thiserror = "2"
+anyhow = "1"
+# IDs
+ulid = "1"
+# CLI
+clap = { version = "4", features = ["derive"] }
+# Allocator
+mimalloc = "0.1"
+# Tests
+wiremock = "0.6"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+unused_result_ok = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

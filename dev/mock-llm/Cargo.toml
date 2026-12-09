@@ -1,0 +1,29 @@
+[package]
+name = "mock-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenAI-compatible mock LLM server that replays YAML-scripted turns (dev/test only)"
+publish = false
+
+[[bin]]
+name = "mock-llm"
+path = "src/main.rs"
+
+[lib]
+name = "mock_llm"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+axum = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_norway = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true }
