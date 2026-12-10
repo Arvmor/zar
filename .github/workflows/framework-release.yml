@@ -43,9 +43,10 @@ jobs:
 
       - name: Install zig (cargo-zigbuild needs it; no QEMU)
         run: |
-          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" | tar -xJ
-          sudo install -m 0755 zig-x86_64-linux-${ZIG_VERSION}/zig /usr/local/bin/zig
-          zig version
+          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          # zig resolves its lib/ relative to the binary: keep the tree intact.
+          echo "$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}/zig" version
 
       - name: Install cargo-zigbuild
         run: cargo install cargo-zigbuild --locked
@@ -141,6 +142,13 @@ jobs:
     steps:
       - name: Image name (registry refs must be lowercase)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      # New GHCR packages start private, even under a public repo.
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
