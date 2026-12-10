@@ -1,0 +1,14 @@
+name: editing someone else's tweet is 403
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: PATCH
+  path: /tweets/00000000-0000-4000-8000-00000000f001
+  headers:
+    authorization: Bearer bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  body:
+    body: hijacked
+expect:
+  status: 403
+  body_subset:
+    error: forbidden

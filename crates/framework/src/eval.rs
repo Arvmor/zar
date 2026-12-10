@@ -160,11 +160,17 @@ async fn run_case(
         }
     }
 
+    // Each run sends the request exactly once and judges that response, so a
+    // write (signup, delete, …) is applied once per run, never twice.
     for run in 0..case.runs.max(1) {
-        match send(client, base_url, &case.request).await {
-            Ok(ids) => {
-                outcome.request_ids.extend(ids);
-                match check(client, base_url, case, case_dir).await {
+        let response = match build(client, base_url, &case.request) {
+            Ok(builder) => builder.send().await.map_err(|e| e.to_string()),
+            Err(e) => Err(e),
+        };
+        match response {
+            Ok(response) => {
+                outcome.request_ids.extend(request_id(&response));
+                match check(response, case, case_dir).await {
                     Ok(()) => outcome.passed += 1,
                     Err(e) => outcome.failures.push(format!(
                         "run {}: {e}",
@@ -180,13 +186,42 @@ async fn run_case(
     outcome
 }
 
-/// Send one request, returning the backend's `x-request-id` values (the
-/// contract guarantees the header on every response).
+/// Send one setup request, returning the backend's `x-request-id` values.
+/// Setup writes are fire-and-forget: the case's own `expect` judges the
+/// evaluated request.
 async fn send(
     client: &reqwest::Client,
     base_url: &str,
     req: &CaseRequest,
 ) -> Result<Vec<String>, String> {
+    let response = build(client, base_url, req)?
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let ids = request_id(&response);
+    // Drain so the connection can be reused.
+    let _ = response.bytes().await;
+    Ok(ids)
+}
+
+/// The response's `x-request-id` (the contract guarantees the header on
+/// every response), so a failing run can be found in the logs.
+fn request_id(response: &reqwest::Response) -> Vec<String> {
+    response
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+        .into_iter()
+        .collect()
+}
+
+/// A request builder for `req` against `base_url`.
+fn build(
+    client: &reqwest::Client,
+    base_url: &str,
+    req: &CaseRequest,
+) -> Result<reqwest::RequestBuilder, String> {
     let url = format!("{}{}", base_url.trim_end_matches('/'), req.path);
     let mut builder = match req.method.to_ascii_uppercase().as_str() {
         "GET" => client.get(&url),
@@ -207,44 +242,15 @@ async fn send(
             .header("content-type", "application/json")
             .body(body.to_string());
     }
-    let response = builder.send().await.map_err(|e| e.to_string())?;
-    let id = response
-        .headers()
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
-    // Drain so the connection can be reused; setup writes are fire-and-forget
-    // (the case's own `expect` judges the evaluated request).
-    let _ = response.bytes().await;
-    Ok(id.into_iter().collect())
+    Ok(builder)
 }
 
-/// Re-send the case's request and judge it against `expect`.
+/// Judge the evaluated request's response against `expect`.
 async fn check(
-    client: &reqwest::Client,
-    base_url: &str,
+    response: reqwest::Response,
     case: &EvalCase,
     case_dir: &Path,
 ) -> Result<(), String> {
-    let url = format!("{}{}", base_url.trim_end_matches('/'), case.request.path);
-    let mut builder = client.request(
-        case.request
-            .method
-            .parse::<reqwest::Method>()
-            .map_err(|e| e.to_string())?,
-        &url,
-    );
-    if let Some(headers) = &case.request.headers {
-        for (k, v) in headers {
-            builder = builder.header(k.as_str(), v.as_str());
-        }
-    }
-    if let Some(body) = &case.request.body {
-        builder = builder
-            .header("content-type", "application/json")
-            .body(body.to_string());
-    }
-    let response = builder.send().await.map_err(|e| e.to_string())?;
     let status = response.status().as_u16();
     if status != case.expect.status {
         let text = response.text().await.unwrap_or_default();
@@ -367,6 +373,47 @@ runs: 3
         .unwrap();
         assert_eq!(case.runs, 1);
         assert!(case.setup.is_none());
+    }
+
+    #[tokio::test]
+    async fn each_run_sends_the_request_once() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .insert_header("x-request-id", "r")
+                    .set_body_json(serde_json::json!({"ok": true})),
+            )
+            .mount(&server)
+            .await;
+        let case: EvalCase = serde_norway::from_str(
+            r#"
+name: write once
+setup:
+  requests:
+    - {method: POST, path: /seed}
+request: {method: DELETE, path: /tweets/1}
+expect: {status: 201, body_subset: {ok: true}}
+runs: 2
+"#,
+        )
+        .unwrap();
+
+        let client = reqwest::Client::new();
+        let outcomes = run_cases(&client, &server.uri(), &[case], Path::new(".")).await;
+
+        assert!(outcomes[0].ok(), "{:?}", outcomes[0].failures);
+        assert_eq!(outcomes[0].passed, 2);
+        let requests = server.received_requests().await.unwrap();
+        let deletes = requests
+            .iter()
+            .filter(|r| r.method.as_str() == "DELETE")
+            .count();
+        assert_eq!(requests.len(), 3, "1 setup + 2 runs, no re-sends");
+        assert_eq!(deletes, 2);
+        assert_eq!(outcomes[0].request_ids.len(), 3);
     }
 
     #[test]

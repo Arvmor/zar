@@ -1,0 +1,13 @@
+name: posting without a valid bearer token is 401
+request:
+  method: POST
+  path: /tweets
+  headers:
+    authorization: Bearer not-a-real-token
+  body:
+    body: hello
+expect:
+  status: 401
+  body_subset:
+    error: unauthorized
+runs: 2

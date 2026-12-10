@@ -1,0 +1,14 @@
+name: follow another user (idempotent)
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: POST
+  path: /users/eval_alice/follow
+  headers:
+    authorization: Bearer bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+expect:
+  status: 200
+  body_subset:
+    username: eval_alice
+    following: true
+runs: 2

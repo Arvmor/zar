@@ -1,0 +1,15 @@
+name: signin returns a fresh session
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: POST
+  path: /auth/signin
+  body:
+    username: eval_alice
+    password: alice-password-1
+expect:
+  status: 200
+  body_subset:
+    user:
+      username: eval_alice
+  body_schema: ../schemas/session.json

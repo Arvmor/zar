@@ -1,0 +1,36 @@
+# Local dev stack for the Twitter demo, read by `agentctl dev`.
+name: twitter-api
+
+port: 8080
+
+image:
+  # Inside the framework repo the placeholder builds the adapter from source.
+  base: ghcr.io/YOUR_ORG/zar:v0.1.0
+
+logic: ./LOGIC.md
+
+# State lives in Neon Postgres, not DynamoDB.
+dynamodb: false
+
+llm:
+  # The mock LLM only replays the items demo; this backend needs a real model.
+  mock: false
+  base_url: https://openrouter.ai/api/v1
+  model: anthropic/claude-opus-5.5
+  api_key_env: OPENROUTER_API_KEY
+
+mcp_servers:
+  # Neon's official remote MCP server. Nothing runs locally. The URL pins one
+  # project, only the SQL-querying tools, and the least-privilege
+  # `twitter_app` Postgres role from db/schema.sql. Replace REPLACE_WITH_NEON_PROJECT_ID
+  # here and in LOGIC.md.
+  neon:
+    url: https://mcp.neon.tech/mcp?projectId=REPLACE_WITH_NEON_PROJECT_ID&category=querying&roleName=twitter_app
+    # A Neon API key (console → Account settings → API keys), read from the
+    # environment and sent as `Authorization: Bearer`; never stored on disk.
+    auth_env: NEON_API_KEY
+
+adapter_env:
+  # Callers authenticate with `Authorization: Bearer <token>`; the framework
+  # drops that header from the envelope unless it is allowlisted.
+  ENVELOPE_HEADER_ALLOWLIST: content-type,accept,user-agent,idempotency-key,authorization

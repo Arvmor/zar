@@ -21,6 +21,7 @@ Phases 0–8 track that document; see its "Done when" checks per phase.
 | `terraform/modules/agent-backend` | the deployment module adopters call |
 | `templates/project` | starter adopter project |
 | `examples/items-api` | working example: items CRUD `LOGIC.md` |
+| `examples/twitter-api` | Twitter-style backend on Neon Postgres via Neon's remote MCP (plain SQL, no custom MCP server) |
 | `examples/mcp-servers/sample-items` | example MCP server (standalone Cargo project) |
 | `dev/` | local dev stack: docker-compose + mock-llm |
 | `docs/` | architecture + adopter docs |

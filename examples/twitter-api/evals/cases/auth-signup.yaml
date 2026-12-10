@@ -1,0 +1,18 @@
+name: signup creates a user and a session
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: POST
+  path: /auth/signup
+  body:
+    username: eval_carol
+    password: carol-password-1
+    display_name: "Carol O'Brien"
+expect:
+  status: 201
+  body_subset:
+    user:
+      username: eval_carol
+      display_name: "Carol O'Brien"
+  body_schema: ../schemas/session.json
+runs: 1

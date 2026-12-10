@@ -1,0 +1,13 @@
+name: signup rejects a taken username, case-insensitively
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: POST
+  path: /auth/signup
+  body:
+    username: EVAL_ALICE
+    password: another-password-1
+expect:
+  status: 409
+  body_subset:
+    error: username_taken

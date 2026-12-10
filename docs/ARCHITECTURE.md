@@ -93,6 +93,15 @@ is the reference implementation:
   annotation to decide what counts as a write for disconnect safety; an
   unannotated tool is treated as a write (conservative).
 
+**Vendor SQL MCP servers** (e.g. Neon's remote MCP, via `MCP_SERVERS` +
+`MCP_AUTH_<NAME>`) are a deliberate exception to "no raw query tools": no
+custom server to build, at the price of the agent writing SQL. If you take it,
+move the guarantees above into the database: scope the connection to one
+project and the querying tools, pin a role with only the DML it needs, put
+validation in constraints, keep each operation to one atomic statement, and
+carry `version` columns for optimistic locking. `examples/twitter-api` is the
+reference.
+
 ## Observability (Phase 5)
 
 When the logic is a prompt, the trace is the only debugger, so every run is

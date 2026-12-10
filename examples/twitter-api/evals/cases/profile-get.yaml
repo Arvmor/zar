@@ -1,0 +1,14 @@
+name: public profile carries follow and tweet counts
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: GET
+  path: /users/eval_alice
+expect:
+  status: 200
+  body_subset:
+    username: eval_alice
+    followers_count: 0
+    following_count: 1
+    tweets_count: 1
+  body_schema: ../schemas/profile.json

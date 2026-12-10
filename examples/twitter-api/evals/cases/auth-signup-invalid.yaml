@@ -1,0 +1,13 @@
+name: signup validates the username before touching the database
+request:
+  method: POST
+  path: /auth/signup
+  body:
+    username: "bob'; DROP TABLE users; --"
+    password: long-enough-password
+expect:
+  status: 400
+  body_subset:
+    error: validation_failed
+    field: username
+runs: 2

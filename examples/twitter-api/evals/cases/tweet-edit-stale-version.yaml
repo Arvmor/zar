@@ -1,0 +1,16 @@
+name: editing with a stale version is 409 with the current version
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: PATCH
+  path: /tweets/00000000-0000-4000-8000-00000000f001
+  headers:
+    authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  body:
+    body: too late
+    version: 7
+expect:
+  status: 409
+  body_subset:
+    error: version_conflict
+    current_version: 1
