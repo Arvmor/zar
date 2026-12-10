@@ -11,7 +11,7 @@ First release. The framework is consumed three ways:
 
 - **Terraform module** `terraform/modules/agent-backend`, pinned by git tag
   (`?ref=v0.1.0` in the module source).
-- **Adapter image** `ghcr.io/<org>/agent-backend:v0.1.0` (linux/amd64 +
+- **Adapter image** `ghcr.io/arvmor/zar:v0.1.0` (linux/amd64 +
   arm64, cosign-signed, SBOM attached). Adopters build `FROM` it and `COPY`
   their `LOGIC.md` (see `templates/project/Dockerfile`).
 - **`agentctl`** binaries (Linux/macOS/Windows) via the cargo-dist release:
@@ -56,4 +56,4 @@ First release. The framework is consumed three ways:
   `security.network_firewall = true` (provider 6.75 exposes no
   `endpoint_ids` on the firewall resource).
 
-[0.1.0]: https://github.com/YOUR_ORG/agent-backend/releases/tag/v0.1.0
+[0.1.0]: https://github.com/Arvmor/zar/releases/tag/v0.1.0

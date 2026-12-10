@@ -3,7 +3,7 @@
 # loop, MCP client, JEV gate and response mapper ship in the base image.
 #
 # Pin the tag to the framework release you deploy ( Renovate keeps this fresh ).
-ARG AGENT_BACKEND_IMAGE=ghcr.io/YOUR_ORG/agent-backend:v0.1.0
+ARG AGENT_BACKEND_IMAGE=ghcr.io/YOUR_ORG/zar:v0.1.0
 
 FROM ${AGENT_BACKEND_IMAGE}
 

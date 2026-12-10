@@ -98,8 +98,10 @@ pub fn init(dir: &Path, org: Option<&str>, force: bool) -> Result<Vec<String>> {
         }
         let mut text = (*content).to_string();
         if let Some(org) = org {
+            // Registry image references must be lowercase.
+            let org = org.to_lowercase();
             for token in PLACEHOLDERS {
-                text = text.replace(token, org);
+                text = text.replace(token, &org);
             }
         }
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
@@ -127,7 +129,7 @@ mod tests {
         assert!(dir.join("terraform/main.tf").exists());
         assert!(dir.join(".github/workflows/deploy.yml").exists());
         let dockerfile = std::fs::read_to_string(dir.join("Dockerfile")).unwrap();
-        assert!(dockerfile.contains("ghcr.io/acme/agent-backend"));
+        assert!(dockerfile.contains("ghcr.io/acme/zar"));
         // Second run without --force keeps files.
         let again = init(&dir, Some("acme"), false).unwrap();
         assert!(again.iter().all(|w| w.starts_with("skip")));

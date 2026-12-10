@@ -132,7 +132,7 @@ jobs:
           aws ecr-public get-login-password --region "${AWS_REGION:-us-east-1}" \
             | docker login --username AWS --password-stdin public.ecr.aws
           docker buildx imagetools create \
-            -t "public.ecr.aws/$ECR_PUBLIC_ALIAS/agent-backend:${{ github.ref_name }}" \
+            -t "public.ecr.aws/$ECR_PUBLIC_ALIAS/zar:${{ github.ref_name }}" \
             "$IMAGE:${{ github.ref_name }}"
 
   verify:

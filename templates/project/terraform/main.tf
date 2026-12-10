@@ -37,7 +37,7 @@ provider "aws" {
 }
 
 module "agent_backend" {
-  source = "git::https://github.com/YOUR_ORG/agent-backend.git//terraform/modules/agent-backend?ref=v0.1.0"
+  source = "git::https://github.com/YOUR_ORG/zar.git//terraform/modules/agent-backend?ref=v0.1.0"
 
   name        = var.name
   environment = var.environment

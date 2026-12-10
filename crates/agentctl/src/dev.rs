@@ -142,8 +142,8 @@ fn find_framework_root(cfg_dir: &Path) -> Result<PathBuf> {
     }
     bail!(
         "image.base is the placeholder {} and no framework checkout was found above {} — \
-         either run inside the agent-backend repo, or set image.base to a published image",
-        "ghcr.io/YOUR_ORG/agent-backend:v0.1.0",
+         either run inside the zar repo, or set image.base to a published image",
+        "ghcr.io/YOUR_ORG/zar:v0.1.0",
         cfg_dir.display()
     )
 }

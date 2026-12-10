@@ -9,7 +9,7 @@ port: 8080
 image:
   # The framework base image; `agentctl dev` builds your image FROM it with
   # your LOGIC.md copied in (same contract as templates/project/Dockerfile).
-  base: ghcr.io/YOUR_ORG/agent-backend:v0.1.0
+  base: ghcr.io/YOUR_ORG/zar:v0.1.0
 
 # Your behavior source (relative to this file's directory).
 logic: ./LOGIC.md

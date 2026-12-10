@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 description = "Adopter CLI: init, dev, eval, validate"
 publish = false
-repository = "https://github.com/YOUR_ORG/agent-backend"
+repository = "https://github.com/Arvmor/zar"
 
 [[bin]]
 name = "agentctl"
