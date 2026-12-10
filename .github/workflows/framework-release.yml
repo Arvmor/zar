@@ -43,8 +43,8 @@ jobs:
 
       - name: Install zig (cargo-zigbuild needs it; no QEMU)
         run: |
-          curl -sL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" | tar -xJ
-          sudo install -m 0755 zig-linux-x86_64-${ZIG_VERSION}/zig /usr/local/bin/zig
+          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" | tar -xJ
+          sudo install -m 0755 zig-x86_64-linux-${ZIG_VERSION}/zig /usr/local/bin/zig
           zig version
 
       - name: Install cargo-zigbuild
@@ -64,6 +64,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Image name (registry refs must be lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
       - name: Download binaries
         uses: actions/download-artifact@v4
         with:
@@ -73,8 +76,8 @@ jobs:
       - name: Assemble the release context
         run: |
           set -eu
-          cp binaries/x86_64-unknown-linux-musl/adapter amd64-tmp
-          cp binaries/aarch64-unknown-linux-musl/adapter arm64-tmp
+          cp binaries/adapter-x86_64-unknown-linux-musl/adapter amd64-tmp
+          cp binaries/adapter-aarch64-unknown-linux-musl/adapter arm64-tmp
           mkdir -p amd64 arm64
           mv amd64-tmp amd64/adapter && chmod +x amd64/adapter
           mv arm64-tmp arm64/adapter && chmod +x arm64/adapter
@@ -98,8 +101,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
-            ghcr.io/${{ github.repository }}:latest
+            ${{ env.IMAGE }}:${{ github.ref_name }}
+            ${{ env.IMAGE }}:latest
           sbom: true
           provenance: mode=max
           cache-from: type=gha
@@ -111,12 +114,12 @@ jobs:
       - name: Sign the image (keyless)
         run: |
           cosign sign --yes \
-            "ghcr.io/${{ github.repository }}@${{ steps.push.outputs.digest }}"
+            "$IMAGE@${{ steps.push.outputs.digest }}"
 
       - name: Sign the SBOM (keyless)
         run: |
           cosign attach sbom --sbom sbom \
-            "ghcr.io/${{ github.repository }}@${{ steps.push.outputs.digest }}" || true
+            "$IMAGE@${{ steps.push.outputs.digest }}" || true
 
       - name: ECR Public mirror (optional)
         if: ${{ vars.ECR_PUBLIC_ENABLED == 'true' }}
@@ -130,12 +133,15 @@ jobs:
             | docker login --username AWS --password-stdin public.ecr.aws
           docker buildx imagetools create \
             -t "public.ecr.aws/$ECR_PUBLIC_ALIAS/agent-backend:${{ github.ref_name }}" \
-            "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
+            "$IMAGE:${{ github.ref_name }}"
 
   verify:
     needs: images
     runs-on: ubuntu-latest
     steps:
+      - name: Image name (registry refs must be lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
 
@@ -143,7 +149,7 @@ jobs:
         run: |
           set -eu
           cosign verify \
-            "ghcr.io/${{ github.repository }}:${{ github.ref_name }}" \
+            "$IMAGE:${{ github.ref_name }}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity-regexp "https://github.com/${{ github.repository }}/" \
             > /dev/null
