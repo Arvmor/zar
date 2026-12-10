@@ -12,6 +12,7 @@ pub mod httperr;
 pub mod ingress;
 pub mod jev;
 pub mod llm;
+pub mod mcpmgr;
 pub mod prompt;
 pub mod respond;
 pub mod runner;

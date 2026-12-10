@@ -5,7 +5,7 @@ name: agent-backend
 services:
   dynamodb:
     image: amazon/dynamodb-local
-    command: ["-jar", "AmazonDynamoDB.jar", "-sharedDb"]
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb"]
     ports:
       - "8000:8000"
     volumes:
@@ -16,6 +16,9 @@ services:
     environment:
       TABLE_NAME: ${TABLE_NAME:-items}
       PORT: "9001"
+      # rmcp validates the inbound Host header; the adapter reaches us as
+      # `sample-items:9001` on the compose network.
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-sample-items,localhost,127.0.0.1}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: local
       AWS_SECRET_ACCESS_KEY: local

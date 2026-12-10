@@ -1,8 +1,9 @@
 //! The adapter binary: wires the framework modules into an HTTP server.
 //!
-//! config → LOGIC.md → prompt (frozen) → JEV gate → ingress with the real
-//! agent loop ([`AgentRunner`]). MCP tools connect in Phase 3; until then
-//! tool calls come back as errors via [`EmptyExecutor`].
+//! config → MCP sessions → LOGIC.md → prompt (frozen) → JEV gate → ingress
+//! with the real agent loop ([`AgentRunner`]). Every `MCP_SERVERS` entry must
+//! connect and list its tools within the startup window, or we exit non-zero
+//! so the task supervisor replaces us (PLAN.md Phase 3).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,8 +12,9 @@ use framework::config::Config;
 use framework::ingress::{AppState, router};
 use framework::jev::GateKind;
 use framework::llm::openai::{OpenAiProvider, RetryPolicy};
+use framework::mcpmgr::Manager;
 use framework::prompt::{Prompt, cache_control_enabled};
-use framework::runner::{AgentRunner, EmptyExecutor};
+use framework::runner::AgentRunner;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -44,6 +46,23 @@ async fn main() -> anyhow::Result<()> {
     };
     tracing::info!(bytes = logic.len(), version = ?cfg.logic.version, "LOGIC.md loaded");
 
+    // Every MCP server must connect and answer `tools/list` within the
+    // startup window; a changed tool list needs a redeploy (frozen prompt).
+    let manager = match Manager::connect_all(&cfg.mcp_servers, cfg.budgets.tool_timeout).await {
+        Ok(manager) => manager,
+        Err(err) => {
+            tracing::error!(error = %err, "MCP manager failed to start");
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    };
+    let mcp_tools = manager.tools();
+    tracing::info!(
+        servers = cfg.mcp_servers.len(),
+        tools = mcp_tools.len(),
+        "MCP sessions ready"
+    );
+
     let gate = match GateKind::from_config(&cfg.jev, &cfg.llm) {
         Ok(gate) => gate,
         Err(err) => {
@@ -63,7 +82,7 @@ async fn main() -> anyhow::Result<()> {
             std::process::exit(1);
         }
     };
-    let prompt = Prompt::build(&logic, vec![], cache_control_enabled(&cfg.llm.model));
+    let prompt = Prompt::build(&logic, mcp_tools, cache_control_enabled(&cfg.llm.model));
     let tool_choice = match cfg.llm.tool_choice {
         framework::config::ToolChoiceMode::Auto => framework::llm::ToolChoice::Auto,
         framework::config::ToolChoiceMode::Required => framework::llm::ToolChoice::Required,
@@ -71,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     let runner = AgentRunner::new(
         Arc::new(provider),
         Arc::new(prompt),
-        Arc::new(EmptyExecutor),
+        Arc::new(manager),
         cfg.budgets.clone(),
         tool_choice,
     );

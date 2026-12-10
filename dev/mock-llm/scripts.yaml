@@ -1,15 +1,34 @@
-# Default script for `make dev` / docker-compose: enough to exercise the
-# items CRUD example end to end without a real LLM.
+# Default script for `make dev` / docker-compose: drives the items CRUD
+# example end to end without a real LLM, through the real MCP server.
 #
 # Each entry matches an incoming request by envelope marker (the path or
 # method inside the JSON user message) and replays its `responses` in order,
-# cycling after the last one.
+# cycling after the last one. The runner needs each conversation to end in a
+# `respond` tool call — a text-only turn is nudged once, then fails 502.
 #
-# Phase 2+: the runner needs the script to end in a `respond` tool call —
-# a text-only turn is nudged once and then fails the run with 502.
+# `${tool_result}` is replaced with the last tool message's content, so the
+# final turn echoes what the MCP server actually stored (real DynamoDB data).
+#
+# Order matters: the most specific path match must come first.
 
+# POST /items — create (or overwrite) the demo item, then report what was stored.
 - match:
     path: "/items"
+    method: POST
+  responses:
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: items__put_item
+          arguments: { id: "demo-1", name: "demo-widget" }
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: respond
+          arguments: { status: 201, body: "${tool_result}" }
+
+# GET /items/<id> — fetch one item by id.
+- match:
+    path: "/items/"
+    method: GET
   responses:
     - finish_reason: tool_calls
       tool_calls:
@@ -18,7 +37,35 @@
     - finish_reason: tool_calls
       tool_calls:
         - name: respond
-          arguments: { status: 200, body: { item: { id: "demo-1" } } }
+          arguments: { status: 200, body: "${tool_result}" }
+
+# DELETE /items — delete the demo item.
+- match:
+    path: "/items"
+    method: DELETE
+  responses:
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: items__delete_item
+          arguments: { id: "demo-1" }
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: respond
+          arguments: { status: 200, body: "${tool_result}" }
+
+# GET /items — list items.
+- match:
+    path: "/items"
+    method: GET
+  responses:
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: items__list_items
+          arguments: { limit: 5 }
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: respond
+          arguments: { status: 200, body: "${tool_result}" }
 
 # Catch-all for every other path: the agent answers 404 in one turn.
 - match: {}

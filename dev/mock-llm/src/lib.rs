@@ -6,6 +6,11 @@
 //! entry gets the Nth response (cycling), which lets a test script a multi-step
 //! tool sequence: first turn forces tool calls, second turn finishes with
 //! content.
+//!
+//! A scripted string may contain the placeholder `${tool_result}`: when the
+//! request carries a tool result (the last `role: "tool"` message), it is
+//! substituted verbatim, so a demo response can echo real tool output (e.g. a
+//! freshly stored item) instead of canned data.
 
 use axum::{
     Json, Router,
@@ -137,6 +142,10 @@ async fn chat_completions(State(state): State<MockState>, body: Json<Value>) -> 
         script.responses[cursor].clone()
     };
 
+    // `${tool_result}` placeholders echo the latest tool output back into the
+    // scripted turn (content and tool-call arguments alike).
+    let turn = substitute_tool_result(turn, last_tool_result(&request).as_deref());
+
     let assistant = assistant_message(&turn);
     let finish_reason = turn
         .finish_reason
@@ -185,6 +194,73 @@ fn assistant_message(turn: &Turn) -> Value {
         message["tool_calls"] = json!(calls);
     }
     message
+}
+
+/// The placeholder scripts use to echo the latest tool result.
+pub const TOOL_RESULT_PLACEHOLDER: &str = "${tool_result}";
+
+/// The content of the last `role: "tool"` message, if the request has one.
+fn last_tool_result(request: &Value) -> Option<String> {
+    let messages = request.get("messages")?.as_array()?;
+    messages
+        .iter()
+        .rev()
+        .find(|m| m.get("role").and_then(Value::as_str) == Some("tool"))?
+        .get("content")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Replace every `${tool_result}` occurrence in a turn's strings.
+fn substitute_tool_result(turn: Turn, tool_result: Option<&str>) -> Turn {
+    let Some(result) = tool_result else {
+        return turn;
+    };
+    let Turn {
+        finish_reason,
+        content,
+        tool_calls,
+    } = turn;
+    let content = content.map(|c| c.replace(TOOL_RESULT_PLACEHOLDER, result));
+    let tool_calls = tool_calls.map(|calls| {
+        calls
+            .into_iter()
+            .map(|mut call| {
+                substitute_in_value(&mut call.arguments, result);
+                call
+            })
+            .collect()
+    });
+    Turn {
+        finish_reason,
+        content,
+        tool_calls,
+    }
+}
+
+/// Recursively replace the placeholder in every string leaf of a JSON value.
+///
+/// A leaf that *is exactly* the placeholder becomes the parsed tool result
+/// (so `body: "${tool_result}"` yields a JSON object, not a quoted string);
+/// an embedded occurrence is substituted textually.
+fn substitute_in_value(value: &mut Value, result: &str) {
+    match value {
+        Value::String(s) => {
+            if s == TOOL_RESULT_PLACEHOLDER {
+                *value = serde_json::from_str::<Value>(result)
+                    .unwrap_or_else(|_| Value::String(result.to_string()));
+            } else if s.contains(TOOL_RESULT_PLACEHOLDER) {
+                *s = s.replace(TOOL_RESULT_PLACEHOLDER, result);
+            }
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|v| substitute_in_value(v, result)),
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|v| substitute_in_value(v, result)),
+        _ => {}
+    }
 }
 
 /// Pull the request envelope out of the last user message, if it is JSON.
@@ -328,6 +404,69 @@ mod tests {
             second["choices"][0]["message"]["content"],
             r#"{"status": 200, "body": {"items": []}}"#
         );
+    }
+
+    const PLACEHOLDER_SCRIPT: &str = r#"
+- match:
+    path: "/items"
+    method: POST
+  responses:
+    - finish_reason: stop
+      content: '{"status": 201, "body": ${tool_result}}'
+"#;
+
+    #[tokio::test]
+    async fn tool_result_placeholder_echoes_the_last_tool_message() {
+        let scripts = load_scripts(PLACEHOLDER_SCRIPT).unwrap();
+        let base = spawn(scripts).await;
+        let client = reqwest::Client::new();
+
+        // A request carrying a tool result: the placeholder is substituted.
+        let mut request = chat_request(json!({"method": "POST", "path": "/items"}));
+        request["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"role": "tool", "content": r#"{"id": "x1", "version": 1}"#}));
+        let response: Value = client
+            .post(format!("{base}/v1/chat/completions"))
+            .json(&request)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            response["choices"][0]["message"]["content"],
+            r#"{"status": 201, "body": {"id": "x1", "version": 1}}"#
+        );
+
+        // No tool message: the placeholder stays literal.
+        let response: Value = client
+            .post(format!("{base}/v1/chat/completions"))
+            .json(&chat_request(json!({"method": "POST", "path": "/items"})))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            response["choices"][0]["message"]["content"],
+            r#"{"status": 201, "body": ${tool_result}}"#
+        );
+    }
+
+    #[test]
+    fn whole_value_placeholder_becomes_the_parsed_result() {
+        let mut args = json!({"status": 201, "body": "${tool_result}"});
+        substitute_in_value(&mut args, r#"{"id": "x1"}"#);
+        assert_eq!(args, json!({"status": 201, "body": {"id": "x1"}}));
+
+        // Unparsable result stays a string leaf rather than breaking the turn.
+        let mut args = json!({"body": "${tool_result}"});
+        substitute_in_value(&mut args, "plain text");
+        assert_eq!(args, json!({"body": "plain text"}));
     }
 
     #[tokio::test]

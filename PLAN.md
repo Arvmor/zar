@@ -330,9 +330,9 @@ Phase 3 connects the adapter to every MCP server at startup and turns their tool
 
 **Done when**
 
-- [ ] Integration test in compose: adapter + sample-items + dynamodb-local + mock-llm runs create, get, list, delete.
-- [ ] Killing the sample-items container mid-run gives the model a tool error, not a crash; restarting it recovers on the next request.
-- [ ] Startup with an unreachable MCP server exits non-zero after the retry window.
+- [x] Integration test in compose: adapter + sample-items + dynamodb-local + mock-llm runs create, get, list, delete.
+- [x] Killing the sample-items container mid-run gives the model a tool error, not a crash; restarting it recovers on the next request.
+- [x] Startup with an unreachable MCP server exits non-zero after the retry window.
 
 ## Phase 4: Correctness for writes
 

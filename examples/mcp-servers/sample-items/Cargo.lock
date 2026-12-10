@@ -1609,6 +1609,7 @@ dependencies = [
  "anyhow",
  "aws-config",
  "aws-sdk-dynamodb",
+ "aws-smithy-types",
  "axum",
  "rmcp",
  "serde",
