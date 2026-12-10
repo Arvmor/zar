@@ -4,8 +4,6 @@ setup:
 request:
   method: POST
   path: /auth/signup
-  headers:
-    idempotency-key: eval-signup-carol
   body:
     username: eval_carol
     password: carol-password-1

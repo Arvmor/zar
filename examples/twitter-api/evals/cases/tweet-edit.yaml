@@ -6,7 +6,6 @@ request:
   path: /tweets/00000000-0000-4000-8000-00000000f001
   headers:
     authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    idempotency-key: eval-tweet-edit
   body:
     body: first tweet (edited)
     version: 1

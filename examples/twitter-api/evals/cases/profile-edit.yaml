@@ -6,7 +6,6 @@ request:
   path: /me
   headers:
     authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    idempotency-key: eval-profile-edit
   body:
     bio: "it's me"
     website: https://example.com

@@ -6,7 +6,6 @@ request:
   path: /tweets
   headers:
     authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    idempotency-key: eval-tweet-create
   body:
     body: "hello, it's alice"
 expect:
