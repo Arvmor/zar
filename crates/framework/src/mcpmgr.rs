@@ -23,6 +23,7 @@ use crate::runner::ToolExecutor;
 use rmcp::model::{CallToolRequestParams, PaginatedRequestParams};
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{RoleClient, serve_client};
 
 /// Startup connection retry window (PLAN.md Phase 3: up to 60 s, then exit).
@@ -35,6 +36,8 @@ type Client = RunningService<RoleClient, ()>;
 pub struct Manager {
     /// Server name → URL, for reconnects. Frozen at startup.
     servers: BTreeMap<String, String>,
+    /// Server name → bearer token (`MCP_AUTH_<NAME>`), for reconnects.
+    auth: BTreeMap<String, String>,
     /// Qualified tool name (`<server>__<tool>`) → server name. Frozen.
     routes: BTreeMap<String, String>,
     /// The frozen tool list, fed to [`crate::prompt::Prompt::build`].
@@ -53,11 +56,13 @@ impl Manager {
     /// Connect every server and freeze the tool list.
     ///
     /// `servers` is the ordered `MCP_SERVERS` config (`name=url` pairs);
-    /// names were validated by [`crate::config`]. Servers connect
-    /// concurrently; each gets [`STARTUP_WINDOW`] of backoff-retrying.
-    /// Any server still down at the window end fails startup.
+    /// names were validated by [`crate::config`]. `auth` maps a server name
+    /// to the bearer token sent as `Authorization` (`MCP_AUTH_<NAME>`).
+    /// Servers connect concurrently; each gets [`STARTUP_WINDOW`] of
+    /// backoff-retrying. Any server still down at the window end fails startup.
     pub async fn connect_all(
         servers: &[(String, String)],
+        auth: &BTreeMap<String, String>,
         tool_timeout: Duration,
     ) -> Result<Self, String> {
         // Duplicate server names would silently shadow each other.
@@ -73,8 +78,9 @@ impl Manager {
         for (name, url) in servers {
             let name = name.clone();
             let url = url.clone();
+            let token = auth.get(&name).cloned();
             joined.spawn(async move {
-                let connected = connect_with_retry(&name, &url).await?;
+                let connected = connect_with_retry(&name, &url, token.as_deref()).await?;
                 Ok::<(String, String, Client, Vec<rmcp::model::Tool>), String>((
                     name,
                     url,
@@ -121,6 +127,7 @@ impl Manager {
 
         Ok(Self {
             servers: manager_servers,
+            auth: auth.clone(),
             routes,
             tools,
             write_tools,
@@ -149,7 +156,8 @@ impl Manager {
             .get(server)
             .ok_or_else(|| format!("unknown MCP server {server:?}"))?
             .clone();
-        let client = Arc::new(connect_client(&url).await?);
+        let token = self.auth.get(server).map(String::as_str);
+        let client = Arc::new(connect_client(&url, token).await?);
         sessions.insert(server.to_string(), Arc::clone(&client));
         Ok(client)
     }
@@ -223,13 +231,14 @@ impl ToolExecutor for Manager {
 async fn connect_with_retry(
     name: &str,
     url: &str,
+    token: Option<&str>,
 ) -> Result<(Client, Vec<rmcp::model::Tool>), String> {
     let deadline = Instant::now() + STARTUP_WINDOW;
     let mut delay = Duration::from_millis(250);
     // Assigned in the first `Err` arm before any read.
     let mut last_error;
     loop {
-        match connect_and_list(name, url).await {
+        match connect_and_list(name, url, token).await {
             Ok(connected) => return Ok(connected),
             Err(err) => {
                 last_error = err;
@@ -257,8 +266,9 @@ async fn connect_with_retry(
 async fn connect_and_list(
     name: &str,
     url: &str,
+    token: Option<&str>,
 ) -> Result<(Client, Vec<rmcp::model::Tool>), String> {
-    let client = connect_client(url).await?;
+    let client = connect_client(url, token).await?;
     let mut tools = Vec::new();
     let mut cursor: Option<String> = None;
     // Bound the pagination loop; a misbehaving server cannot spin forever.
@@ -281,9 +291,14 @@ async fn connect_and_list(
     ))
 }
 
-/// One connected client over streamable HTTP.
-async fn connect_client(url: &str) -> Result<Client, String> {
-    let transport = StreamableHttpClientTransport::from_uri(url);
+/// One connected client over streamable HTTP, with `Authorization: Bearer`
+/// when the server has a token.
+async fn connect_client(url: &str, token: Option<&str>) -> Result<Client, String> {
+    let mut config = StreamableHttpClientTransportConfig::with_uri(url);
+    if let Some(token) = token {
+        config = config.auth_header(token);
+    }
+    let transport = StreamableHttpClientTransport::from_config(config);
     serve_client((), transport)
         .await
         .map_err(|e| format!("connecting to {url}: {e}"))
@@ -411,6 +426,29 @@ mod tests {
             "no item with id",
         )]);
         assert_eq!(result_to_value(err), Err("no item with id".to_string()));
+    }
+
+    #[tokio::test]
+    async fn bearer_token_rides_the_initialize_request() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let url = format!("{}/mcp", server.uri());
+
+        assert!(connect_client(&url, Some("napi_test")).await.is_err());
+        assert!(connect_client(&url, None).await.is_err());
+
+        let requests = server.received_requests().await.unwrap();
+        let auth: Vec<Option<&str>> = requests
+            .iter()
+            .map(|r| r.headers.get("authorization").and_then(|v| v.to_str().ok()))
+            .collect();
+        assert_eq!(auth.first().copied().flatten(), Some("Bearer napi_test"));
+        assert_eq!(auth.last().copied().flatten(), None, "no token, no header");
     }
 
     #[test]

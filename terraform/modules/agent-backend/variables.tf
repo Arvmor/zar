@@ -245,6 +245,43 @@ variable "mcp_servers" {
   }
 }
 
+variable "remote_mcp_servers" {
+  description = "MCP servers hosted elsewhere (e.g. a database vendor's official MCP). Each entry: `url` (https, no commas; repeat query params instead) and optional `auth_secret_arn`, a Secrets Manager secret holding the bearer token sent as `Authorization: Bearer` (MCP_AUTH_<NAME>). The URL host is added to the egress allowlist."
+  type = map(object({
+    url             = string
+    auth_secret_arn = optional(string)
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for name in keys(var.remote_mcp_servers) : can(regex("^[a-z][a-z0-9_]{0,30}$", name))
+    ])
+    error_message = "every remote_mcp_servers key must match ^[a-z][a-z0-9_]{0,30}$."
+  }
+
+  validation {
+    condition = alltrue([
+      for name, s in var.remote_mcp_servers : can(regex("^https://[^/,]+", s.url)) && !strcontains(s.url, ",")
+    ])
+    error_message = "every remote_mcp_servers url must be https:// and contain no commas."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.remote_mcp_servers), keys(var.mcp_servers))) == 0
+    error_message = "a name may appear in mcp_servers or remote_mcp_servers, not both."
+  }
+}
+
+variable "headers" {
+  description = "Header allowlists (framework ENVELOPE_HEADER_ALLOWLIST / RESPONSE_HEADER_ALLOWLIST). null keeps the framework defaults. Add `authorization` to `envelope_allowlist` when LOGIC.md authenticates callers."
+  type = object({
+    envelope_allowlist = optional(list(string))
+    response_allowlist = optional(list(string))
+  })
+  default = {}
+}
+
 variable "budgets" {
   description = "Agent budgets; defaults match PLAN.md §Contracts (MAX_STEPS=25, MAX_TOKENS=200000, RUN_DEADLINE_S=300, MCP_TOOL_TIMEOUT_S=30, MAX_BODY_BYTES=1MiB, MAX_TOOL_RESULT_BYTES=64KiB)."
   type = object({

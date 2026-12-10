@@ -28,6 +28,11 @@ pub struct AgentConfig {
     pub llm: Llm,
     #[serde(default)]
     pub mcp_servers: BTreeMap<String, McpServer>,
+    /// Extra adapter env vars from the framework config contract
+    /// (docs/CONFIG.md), e.g. `ENVELOPE_HEADER_ALLOWLIST`. Variables
+    /// `agentctl dev` derives itself (LLM, MCP, logic, port) are rejected.
+    #[serde(default)]
+    pub adapter_env: BTreeMap<String, String>,
 }
 
 /// The framework base image the adopter's local image is built FROM.
@@ -86,13 +91,40 @@ pub struct McpServer {
     /// Local build context (path, relative to the agent.yaml directory).
     #[serde(default)]
     pub build: Option<PathBuf>,
-    /// Published image (alternative to `build`; exactly one must be set).
+    /// Published image (alternative to `build`).
     #[serde(default)]
     pub image: Option<String>,
-    /// Container (and, when exposed, host) port.
-    pub port: u16,
+    /// Remote MCP endpoint (alternative to `build`/`image`): nothing runs
+    /// locally, the adapter connects to this URL directly.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Container (and, when exposed, host) port. Required for `build`/`image`.
+    #[serde(default)]
+    pub port: Option<u16>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Environment variable holding a bearer token for this server (never
+    /// the token itself); the adapter sends it as `Authorization: Bearer`.
+    #[serde(default)]
+    pub auth_env: Option<String>,
+}
+
+impl McpServer {
+    /// The URL the adapter dials from inside the compose network.
+    fn adapter_url(&self, name: &str) -> String {
+        match &self.url {
+            Some(url) => url.clone(),
+            None => format!("http://{name}:{}/mcp", self.port.unwrap_or_default()),
+        }
+    }
+
+    /// The URL reachable from the host (`agentctl validate --mcp`).
+    pub fn host_url(&self) -> String {
+        match &self.url {
+            Some(url) => url.clone(),
+            None => format!("http://localhost:{}/mcp", self.port.unwrap_or_default()),
+        }
+    }
 }
 
 fn default_port() -> u16 {
@@ -139,10 +171,8 @@ impl AgentConfig {
             );
         }
         for (name, server) in &self.mcp_servers {
-            match (&server.build, &server.image) {
-                (None, None) => bail!("mcp_servers.{name}: set `build` or `image`"),
-                (Some(_), Some(_)) => bail!("mcp_servers.{name}: set only one of `build`/`image`"),
-                (Some(build), None) => {
+            match (&server.build, &server.image, &server.url) {
+                (Some(build), None, None) => {
                     let ctx = cfg_dir.join(build);
                     if !ctx.exists() {
                         bail!(
@@ -151,13 +181,36 @@ impl AgentConfig {
                         );
                     }
                 }
-                (None, Some(_)) => {}
+                (None, Some(_), None) => {}
+                (None, None, Some(url)) => {
+                    if !(url.starts_with("https://") || url.starts_with("http://")) {
+                        bail!("mcp_servers.{name}: url must start with http:// or https://");
+                    }
+                    if url.contains(',') {
+                        bail!(
+                            "mcp_servers.{name}: url may not contain ',' (MCP_SERVERS is comma-separated); repeat query params instead"
+                        );
+                    }
+                    if server.port.is_some() || !server.env.is_empty() {
+                        bail!("mcp_servers.{name}: `port`/`env` only apply to `build`/`image`");
+                    }
+                }
+                (None, None, None) => bail!("mcp_servers.{name}: set `build`, `image` or `url`"),
+                _ => bail!("mcp_servers.{name}: set only one of `build`/`image`/`url`"),
             }
-            if server.port == self.port {
-                bail!(
-                    "mcp_servers.{name}: port {} collides with the adapter's",
-                    server.port
-                );
+            if server.url.is_none() {
+                match server.port {
+                    None => bail!("mcp_servers.{name}: `port` is required for `build`/`image`"),
+                    Some(port) if port == self.port => {
+                        bail!("mcp_servers.{name}: port {port} collides with the adapter's")
+                    }
+                    Some(_) => {}
+                }
+            }
+            if let Some(var) = &server.auth_env
+                && var.trim().is_empty()
+            {
+                bail!("mcp_servers.{name}: auth_env must name an environment variable");
             }
         }
         if !self.llm.mock && self.llm.model.as_deref().unwrap_or("").is_empty() {
@@ -167,16 +220,44 @@ impl AgentConfig {
     }
 
     /// The MCP_SERVERS value for the adapter env: `name=url` comma-separated,
-    /// URLs pointing at the compose-network service names. The name part is
-    /// sanitized to the adapter's contract (`^[a-z][a-z0-9_]{0,30}$`) — agent.yaml
-    /// keys may use hyphens and capitals; the URL keeps the real compose
-    /// service name.
+    /// URLs pointing at the compose-network service names (or the remote
+    /// `url`). The name part is sanitized to the adapter's contract
+    /// (`^[a-z][a-z0-9_]{0,30}$`) — agent.yaml keys may use hyphens and
+    /// capitals; the URL keeps the real compose service name.
     pub fn mcp_servers_env(&self) -> String {
         self.mcp_servers
             .iter()
-            .map(|(name, s)| format!("{}=http://{name}:{}/mcp", sanitize_mcp_name(name), s.port))
+            .map(|(name, s)| format!("{}={}", sanitize_mcp_name(name), s.adapter_url(name)))
             .collect::<Vec<_>>()
             .join(",")
+    }
+
+    /// `(MCP_AUTH_<NAME>, auth_env)` for every server with a token: the
+    /// adapter variable and the host variable it is read from. Fails when a
+    /// referenced host variable is unset, so a missing token is caught before
+    /// the adapter's startup window runs out.
+    pub fn mcp_auth_env(&self) -> Result<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        for (name, server) in &self.mcp_servers {
+            let Some(var) = &server.auth_env else {
+                continue;
+            };
+            if std::env::var(var)
+                .map(|v| v.trim().is_empty())
+                .unwrap_or(true)
+            {
+                bail!("mcp_servers.{name}: set {var} in the environment (auth_env)");
+            }
+            out.push((
+                format!(
+                    "{}{}",
+                    framework::config::MCP_AUTH_PREFIX,
+                    sanitize_mcp_name(name).to_ascii_uppercase()
+                ),
+                var.clone(),
+            ));
+        }
+        Ok(out)
     }
 }
 
@@ -206,7 +287,35 @@ fn sanitize_mcp_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_mcp_name;
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::{AgentConfig, sanitize_mcp_name};
+
+    #[test]
+    fn remote_servers_pass_their_url_and_require_their_token() {
+        let cfg: AgentConfig = serde_norway::from_str(
+            r#"
+name: demo
+image: {base: x}
+logic: ./LOGIC.md
+mcp_servers:
+  neon:
+    url: https://mcp.neon.tech/mcp?projectId=p-1&category=querying
+    auth_env: AGENTCTL_TEST_UNSET_TOKEN_VAR
+  sample-items:
+    build: ./items
+    port: 9001
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.mcp_servers_env(),
+            "neon=https://mcp.neon.tech/mcp?projectId=p-1&category=querying,\
+             sample_items=http://sample-items:9001/mcp"
+        );
+        let err = cfg.mcp_auth_env().unwrap_err().to_string();
+        assert!(err.contains("AGENTCTL_TEST_UNSET_TOKEN_VAR"), "{err}");
+    }
 
     #[test]
     fn sanitize_forces_the_adapter_name_contract() {

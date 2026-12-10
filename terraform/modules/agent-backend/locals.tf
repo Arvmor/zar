@@ -22,15 +22,23 @@ locals {
     for name, s in var.mcp_servers : name if s.placement == "service"
   ]) > 0 ? aws_service_discovery_private_dns_namespace.this[0].name : null
 
-  mcp_server_urls = {
-    for name, s in var.mcp_servers : name => format(
-      "http://%s:%d/mcp",
-      s.placement == "service" && local.discovery_namespace != null
-      ? "${name}.${local.discovery_namespace}"
-      : "localhost",
-      s.port,
-    )
-  }
+  mcp_server_urls = merge(
+    {
+      for name, s in var.mcp_servers : name => format(
+        "http://%s:%d/mcp",
+        s.placement == "service" && local.discovery_namespace != null
+        ? "${name}.${local.discovery_namespace}"
+        : "localhost",
+        s.port,
+      )
+    },
+    { for name, s in var.remote_mcp_servers : name => s.url },
+  )
+
+  # Remote MCP hosts are egress targets alongside the LLM host.
+  remote_mcp_hosts = distinct([
+    for name, s in var.remote_mcp_servers : regex("^https://([^/?#]+)", s.url)[0]
+  ])
   mcp_servers_env = join(",", [
     for name in sort(keys(local.mcp_server_urls)) : "${name}=${local.mcp_server_urls[name]}"
   ])
@@ -72,13 +80,23 @@ locals {
       LLM_PRICE_IN          = var.llm.prices == null || var.llm.prices.in == null ? "" : tostring(var.llm.prices.in)
       LLM_PRICE_OUT         = var.llm.prices == null || var.llm.prices.out == null ? "" : tostring(var.llm.prices.out)
       LLM_PRICE_CACHED      = var.llm.prices == null || var.llm.prices.cached == null ? "" : tostring(var.llm.prices.cached)
+      # Empty = the framework default allowlist.
+      ENVELOPE_HEADER_ALLOWLIST = var.headers.envelope_allowlist == null ? "" : join(",", var.headers.envelope_allowlist)
+      RESPONSE_HEADER_ALLOWLIST = var.headers.response_allowlist == null ? "" : join(",", var.headers.response_allowlist)
     },
   )
 
-  # The LLM API key is a secret: resolved from Secrets Manager at task start.
-  adapter_secrets = {
-    LLM_API_KEY = var.llm.api_key_secret_arn
-  }
+  # The LLM API key and remote MCP tokens are secrets: resolved from Secrets
+  # Manager at task start.
+  adapter_secrets = merge(
+    {
+      LLM_API_KEY = var.llm.api_key_secret_arn
+    },
+    {
+      for name, s in var.remote_mcp_servers : "MCP_AUTH_${upper(name)}" => s.auth_secret_arn
+      if s.auth_secret_arn != null
+    },
+  )
 
   # Task role = the union of the sidecars' policies + idempotency table access.
   # Nothing broader (PLAN.md §Phase 6).

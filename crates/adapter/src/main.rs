@@ -52,14 +52,16 @@ async fn main() -> anyhow::Result<()> {
 
     // Every MCP server must connect and answer `tools/list` within the
     // startup window; a changed tool list needs a redeploy (frozen prompt).
-    let manager = match Manager::connect_all(&cfg.mcp_servers, cfg.budgets.tool_timeout).await {
-        Ok(manager) => manager,
-        Err(err) => {
-            tracing::error!(error = %err, "MCP manager failed to start");
-            eprintln!("{err}");
-            std::process::exit(1);
-        }
-    };
+    let manager =
+        match Manager::connect_all(&cfg.mcp_servers, &cfg.mcp_auth, cfg.budgets.tool_timeout).await
+        {
+            Ok(manager) => manager,
+            Err(err) => {
+                tracing::error!(error = %err, "MCP manager failed to start");
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        };
     let mcp_tools = manager.tools();
     tracing::info!(
         servers = cfg.mcp_servers.len(),
