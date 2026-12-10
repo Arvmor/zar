@@ -25,6 +25,11 @@ use crate::httperr::AppError;
 use crate::llm::{ChatMessage, ChatRequest, Provider, ToolCall, ToolChoice};
 use crate::prompt::Prompt;
 use crate::respond::{self, RespondArgs};
+use crate::telemetry;
+
+/// Log-side truncation for tool arguments and tool results in the run event
+/// (PLAN.md Phase 5: tool results truncated to 4 KB).
+const LOG_TRUNCATE: usize = 4096;
 
 /// Executes one MCP tool call. Phase 3 supplies the real executor behind this
 /// trait; Phase 2 ships [`EmptyExecutor`].
@@ -64,10 +69,13 @@ impl ToolExecutor for EmptyExecutor {
     }
 }
 
-/// One tool call's accounting, kept for the run record.
+/// One tool call's accounting, kept for the run record. `arguments` and
+/// `result` are truncated to 4 KB (logged with the run event, Phase 5).
 #[derive(Debug, Clone)]
 pub struct ToolCallRecord {
     pub name: String,
+    pub arguments: String,
+    pub result: String,
     pub duration: Duration,
     pub ok: bool,
 }
@@ -90,6 +98,16 @@ impl std::fmt::Display for RunOutcome {
     }
 }
 
+/// The envelope summary logged with the run event: enough to identify the
+/// request without echoing bodies. Header values are redacted per
+/// `LOG_REDACT_HEADERS` before this is built.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EnvelopeLog {
+    pub method: String,
+    pub path: String,
+    pub headers: std::collections::BTreeMap<String, String>,
+}
+
 /// Per-run accounting (PLAN.md Phase 2 `RunRecord`; Phase 5 formalizes it
 /// into the structured `run` event).
 #[derive(Debug, Clone)]
@@ -101,11 +119,19 @@ pub struct RunRecord {
     pub tokens_in: u64,
     pub tokens_out: u64,
     pub tokens_cached: u64,
+    /// Sum of provider-supplied costs, when the provider reports any.
+    pub provider_cost: Option<f64>,
     pub elapsed: Duration,
     pub outcome: RunOutcome,
-    /// Did the run change state? Always `false` until Phase 4 tracks writes
-    /// from MCP tool annotations.
+    /// Did the run change state? PLAN.md Phase 4: true once a tool whose
+    /// annotations do not say `readOnlyHint: true` was invoked.
     pub wrote: bool,
+    /// Envelope summary (redacted headers), set at run start.
+    pub envelope: Option<EnvelopeLog>,
+    /// The final `respond` payload's status, when the run responded.
+    pub response_status: Option<u16>,
+    /// The final `respond` payload's body, truncated for the log.
+    pub response_body: Option<String>,
 }
 
 /// The agent loop.
@@ -115,6 +141,7 @@ pub struct AgentRunner<P: Provider, E: ToolExecutor> {
     executor: Arc<E>,
     budgets: Budgets,
     tool_choice: ToolChoice,
+    obs: telemetry::Observability,
 }
 
 impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
@@ -124,6 +151,7 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
         executor: Arc<E>,
         budgets: Budgets,
         tool_choice: ToolChoice,
+        obs: telemetry::Observability,
     ) -> Self {
         Self {
             provider,
@@ -131,6 +159,7 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
             executor,
             budgets,
             tool_choice,
+            obs,
         }
     }
 
@@ -145,8 +174,9 @@ impl<P: Provider, E: ToolExecutor> Runner for AgentRunner<P, E> {
         match tokio::time::timeout(self.budgets.run_deadline, self.run_inner(env, wrote)).await {
             Ok(result) => result,
             Err(_) => {
-                // The run record lives inside `run_inner` and is lost with the
-                // cancelled future; Phase 5 will lift it out.
+                // The run record lives inside `run_inner` and dies with the
+                // cancelled future; the 504 still reaches the client, and the
+                // ingress EMF metric (Outcome dimension) counts the deadline.
                 tracing::warn!(
                     request_id = %env.request_id,
                     deadline = ?self.budgets.run_deadline,
@@ -180,11 +210,19 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
             tokens_in: 0,
             tokens_out: 0,
             tokens_cached: 0,
+            provider_cost: None,
             elapsed: Duration::ZERO,
             outcome: RunOutcome::Failed {
                 code: "internal_error",
             },
             wrote: false,
+            envelope: Some(EnvelopeLog {
+                method: env.method.clone(),
+                path: env.path.clone(),
+                headers: telemetry::redact_headers(&env.headers, &self.obs.redact),
+            }),
+            response_status: None,
+            response_body: None,
         };
 
         let envelope_json = env.to_json_string().map_err(|e| {
@@ -233,6 +271,11 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
                 record.tokens_out += usage.tokens_out();
                 record.tokens_cached += usage.tokens_cached();
                 tokens_total += usage.tokens_total();
+                // PLAN.md Phase 5: provider-supplied cost wins over our price
+                // table; accumulate when the provider reports one.
+                if let Some(cost) = usage.cost {
+                    record.provider_cost = Some(record.provider_cost.unwrap_or(0.0) + cost);
+                }
             }
             if tokens_total > self.budgets.max_tokens {
                 return Err(self.fail(&mut record, started, "agent_budget_exceeded"));
@@ -299,6 +342,11 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
                         record.outcome = RunOutcome::Responded {
                             status: args.status as u16,
                         };
+                        record.response_status = Some(args.status as u16);
+                        record.response_body = args
+                            .body
+                            .as_ref()
+                            .map(|body| truncate_text(&body.to_string(), LOG_TRUNCATE));
                         self.log_record(&record, started);
                         return Ok(args);
                     }
@@ -366,17 +414,24 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
                             .to_string(),
                     ),
                 };
-                (id, name, ok, content, started.elapsed())
+                let arguments_log = truncate_text(&arguments, LOG_TRUNCATE);
+                // The full result leaves the task; both the model context
+                // (max_tool_result_bytes) and the log (4 KB) truncate it.
+                (id, name, arguments_log, content, ok, started.elapsed())
             });
         }
 
         let mut out = Vec::with_capacity(calls.len());
         while let Some(joined) = set.join_next().await {
             match joined {
-                Ok((id, name, ok, content, duration)) => {
-                    record
-                        .tool_calls
-                        .push(ToolCallRecord { name, duration, ok });
+                Ok((id, name, arguments_log, content, ok, duration)) => {
+                    record.tool_calls.push(ToolCallRecord {
+                        name,
+                        arguments: arguments_log,
+                        result: truncate_text(&content, LOG_TRUNCATE),
+                        duration,
+                        ok,
+                    });
                     let content = truncate_text(&content, self.budgets.max_tool_result_bytes);
                     out.push(ChatMessage::tool_result(id, content));
                 }
@@ -409,25 +464,70 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
         }
     }
 
-    /// The Phase 2 stand-in for the structured `run` event (Phase 5 makes it
-    /// one JSON line with redaction and cost).
+    /// One JSON line per run: the complete `run` event (PLAN.md Phase 5).
+    /// Everything a single Logs Insights query (`filter request_id = "…"`)
+    /// needs — redacted envelope summary, every tool call with its arguments
+    /// and result (4 KB each), tokens, cost, outcome — plus one EMF document
+    /// dimensioned by outcome and logic version.
     fn log_record(&self, record: &RunRecord, started: Instant) {
         let elapsed = started.elapsed();
+        // Provider-supplied cost wins; otherwise estimate from the price table.
+        let cost_usd = record.provider_cost.or_else(|| {
+            self.obs
+                .prices
+                .estimate(record.tokens_in, record.tokens_out, record.tokens_cached)
+        });
+        let envelope_log = record
+            .envelope
+            .as_ref()
+            .and_then(|e| serde_json::to_string(e).ok())
+            .unwrap_or_default();
+        let response_body = record.response_body.clone().unwrap_or_default();
+        let outcome = record.outcome.to_string();
+        let logic_version = self.obs.logic_version_dim();
+
         tracing::info!(
             target: "agent_backend::run",
+            event = "run",
             request_id = %record.request_id,
             model = %record.model,
+            logic_version = logic_version,
+            // The runner only ever runs for an allowed request; a JEV reject
+            // short-circuits in ingress (its own event, same request_id).
+            jev_verdict = "allow",
             steps = record.steps,
             tool_calls = record.tool_calls.len(),
             tool_call_names = %record.tool_calls.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(","),
             tool_call_outcomes = %record.tool_calls.iter().map(|t| format!("{}:{}", t.name, t.ok)).collect::<Vec<_>>().join(","),
+            tool_call_detail = ?record.tool_calls,
             wrote = record.wrote,
             tokens_in = record.tokens_in,
             tokens_out = record.tokens_out,
             tokens_cached = record.tokens_cached,
+            cost_usd = ?cost_usd,
             elapsed_ms = elapsed.as_millis() as u64,
-            outcome = %record.outcome,
+            outcome = %outcome,
+            envelope = envelope_log,
+            response_status = record.response_status,
+            response_body = %response_body,
             "run record"
+        );
+
+        let cost = cost_usd.unwrap_or(0.0);
+        telemetry::emit_emf(
+            &[
+                ("requests", 1.0),
+                ("run_duration_ms", elapsed.as_secs_f64() * 1000.0),
+                ("steps", record.steps as f64),
+                ("tokens_in", record.tokens_in as f64),
+                ("tokens_out", record.tokens_out as f64),
+                ("tokens_cached", record.tokens_cached as f64),
+                ("cost_usd", cost),
+            ],
+            &[
+                ("Outcome", outcome.as_str()),
+                ("LogicVersion", logic_version),
+            ],
         );
     }
 }

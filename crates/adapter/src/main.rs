@@ -16,13 +16,16 @@ use framework::llm::openai::{OpenAiProvider, RetryPolicy};
 use framework::mcpmgr::Manager;
 use framework::prompt::{Prompt, cache_control_enabled};
 use framework::runner::AgentRunner;
+use framework::telemetry;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_target(false).init();
+    // Phase 5: JSON logs, one line per event, targets included so the `run`
+    // event (target `agent_backend::run`) is filterable in Logs Insights.
+    tracing_subscriber::fmt().json().with_target(true).init();
 
     // Bad config: one clear message per problem, then exit non-zero.
     let cfg = match Config::from_env() {
@@ -94,6 +97,21 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(manager),
         cfg.budgets.clone(),
         tool_choice,
+        telemetry::Observability {
+            logic_version: cfg.logic.version.clone(),
+            prices: telemetry::Prices {
+                in_per_m: cfg.llm.price_in,
+                out_per_m: cfg.llm.price_out,
+                cached_per_m: cfg.llm.price_cached,
+            },
+            redact: cfg.headers.redact.clone(),
+        },
+    );
+    // Phase 5: republish the in_flight gauge as EMF every 10 s — the metric
+    // the module's autoscaling policy targets.
+    telemetry::spawn_in_flight_reporter(
+        cfg.logic.version.as_deref(),
+        std::time::Duration::from_secs(10),
     );
     tracing::info!(
         model = %cfg.llm.model,

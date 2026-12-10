@@ -192,6 +192,7 @@ fn usage_response(prompt_tokens: u64, turns_body: ChatResponse) -> ChatResponse 
             completion_tokens: Some(0),
             total_tokens: None,
             prompt_tokens_details: None,
+            cost: None,
         }),
         ..turns_body
     }
@@ -223,6 +224,7 @@ fn agent<E: ToolExecutor>(
         Arc::new(executor),
         budgets,
         framework::llm::ToolChoice::Required,
+        framework::telemetry::Observability::default(),
     )
 }
 

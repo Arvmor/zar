@@ -93,6 +93,31 @@ is the reference implementation:
   annotation to decide what counts as a write for disconnect safety; an
   unannotated tool is treated as a write (conservative).
 
+## Observability (Phase 5)
+
+When the logic is a prompt, the trace is the only debugger, so every run is
+fully reconstructable from its request ID:
+
+- **JSON logs.** The adapter installs `tracing-subscriber` with the JSON
+  formatter. A per-request span carries `request_id`, `logic_version` and
+  `model`; the formatter emits span fields on every line, so one Logs Insights
+  query — `filter request_id = "…"` — returns the whole run.
+- **One `run` event per request** (target `agent_backend::run`): the envelope
+  summary with redacted headers, the JEV verdict (the runner only ever sees
+  `allow`; a reject short-circuits in ingress under the same request ID), every
+  tool call with its arguments and result (4 KB each), tokens, cost, the final
+  response status/body, and the outcome.
+- **Redaction.** `LOG_REDACT_HEADERS` (default `authorization,cookie`) header
+  values are replaced with `***` before anything is logged; a test asserts no
+  secret value appears in captured output.
+- **Cost.** `LLM_PRICE_IN/OUT/CACHED` (USD per million tokens) give an
+  estimated `cost_usd`; a provider-supplied cost field wins when present.
+- **EMF metrics.** Every request emits an Embedded Metric Format document
+  dimensioned by `Outcome` and `LogicVersion`: `requests`, `run_duration_ms`,
+  `jev_rejects`, `run_duration_ms`/`steps`/`tokens_*`/`cost_usd` per run, and
+  `in_flight` republished every 10 s (the autoscaling metric). The CloudWatch
+  agent turns these into metrics in production.
+
 ## Contracts
 
 These shapes are fixed; changing one is a breaking (major) change. The

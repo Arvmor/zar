@@ -14,6 +14,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use axum::{
     Router,
@@ -28,6 +29,7 @@ use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
 };
 use tower_http::trace::TraceLayer;
+use tracing::Instrument;
 
 use crate::agent::Runner;
 use crate::config::Config;
@@ -36,6 +38,7 @@ use crate::httperr::AppError;
 use crate::idempotency::{self, Begin, IdempotencyStore, StoredResponse};
 use crate::jev::{GateKind, Verdict, check_with_timeout};
 use crate::respond;
+use crate::telemetry;
 
 // The current request id, visible to the panic handler on the same thread.
 // `CatchPanicLayer`'s handler only receives the panic payload, not the
@@ -131,6 +134,11 @@ async fn health<R: Runner>(State(state): State<Arc<AppState<R>>>) -> Response {
 }
 
 /// The single fallback handler: envelope → JEV gate → runner → response.
+///
+/// Wrapped in a per-request span (PLAN.md Phase 5) carrying `request_id`,
+/// `logic_version` and `model`; the `in_flight` gauge brackets the whole
+/// request and one EMF document (dimensioned by outcome + logic version) goes
+/// out per request.
 async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) -> Response {
     // SetRequestIdLayer always runs first; the extension is there unless the
     // client supplied its own x-request-id (which it then keeps — tower-http
@@ -143,6 +151,46 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
 
     CURRENT_REQUEST_ID.with(|c| *c.borrow_mut() = request_id.clone());
 
+    let logic_version = state
+        .cfg
+        .logic
+        .version
+        .as_deref()
+        .unwrap_or("none")
+        .to_string();
+    let model = state.cfg.llm.model.clone();
+    let span = tracing::info_span!(
+        "request",
+        request_id = %request_id,
+        logic_version = %logic_version,
+        model = %model,
+    );
+    telemetry::in_flight_add(1);
+    let started = Instant::now();
+    let response = handle_inner(state, request_id, req).instrument(span).await;
+    telemetry::in_flight_add(-1);
+    telemetry::emit_emf(
+        &[
+            ("requests", 1.0),
+            (
+                "request_duration_ms",
+                started.elapsed().as_secs_f64() * 1000.0,
+            ),
+        ],
+        &[
+            ("Outcome", &response.status().as_u16().to_string()),
+            ("LogicVersion", &logic_version),
+        ],
+    );
+    response
+}
+
+/// The pipeline proper: envelope → JEV gate → idempotency → runner → response.
+async fn handle_inner<R: Runner>(
+    state: Arc<AppState<R>>,
+    request_id: String,
+    req: Request,
+) -> Response {
     // Take the request parts before the body consumes `req`.
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
@@ -168,7 +216,7 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
         Err(err) => {
             // Client aborted mid-body and similar; Phase 4 turns this into
             // proper cancellation. For now: log and 500.
-            tracing::warn!(error = %err, "failed to buffer request body");
+            tracing::warn!(error = %err, request_id = %request_id, "failed to buffer request body");
             return AppError::Internal { request_id }.into_response();
         }
     };
@@ -188,11 +236,27 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
     match check_with_timeout(state.cfg.jev.timeout, state.gate.check(&envelope)).await {
         Ok(Verdict::Allow) => {}
         Ok(Verdict::Reject { status, .. }) => {
-            tracing::info!(path = %envelope.path, status, "jev rejected the request");
+            tracing::info!(
+                request_id = %request_id,
+                logic_version = state.cfg.logic.version.as_deref().unwrap_or("none"),
+                path = %envelope.path,
+                status,
+                "jev rejected the request"
+            );
+            telemetry::emit_emf(
+                &[("jev_rejects", 1.0)],
+                &[
+                    ("Outcome", &status.to_string()),
+                    (
+                        "LogicVersion",
+                        state.cfg.logic.version.as_deref().unwrap_or("none"),
+                    ),
+                ],
+            );
             return AppError::Rejected { status, request_id }.into_response();
         }
         Err(err) => {
-            tracing::warn!(error = %err, "jev unavailable; failing closed");
+            tracing::warn!(error = %err, request_id = %request_id, "jev unavailable; failing closed");
             return AppError::JevUnavailable { request_id }.into_response();
         }
     }
@@ -216,7 +280,7 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
         match state.idem.begin(key, &hash).await {
             Err(err) => {
                 // Fail closed: a write whose key cannot be claimed must not run.
-                tracing::error!(error = %err, "idempotency store unavailable");
+                tracing::error!(error = %err, request_id = %request_id, "idempotency store unavailable");
                 return AppError::IdempotencyUnavailable { request_id }.into_response();
             }
             Ok(Begin::Conflict) => {
@@ -296,7 +360,7 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
                 ) {
                     Ok(resp) => resp,
                     Err(err) => {
-                        tracing::warn!(error = %err, "respond payload failed validation");
+                        tracing::warn!(error = %err, request_id = %request_id, "respond payload failed validation");
                         AppError::InvalidAgentResponse { request_id }.into_response()
                     }
                 }
@@ -305,7 +369,7 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
         },
         Err(join_err) => {
             // A panicking run is a framework bug; the contract answer is 500.
-            tracing::error!(error = %join_err, "run task failed");
+            tracing::error!(error = %join_err, request_id = %request_id, "run task failed");
             AppError::Internal { request_id }.into_response()
         }
     }

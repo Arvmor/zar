@@ -276,6 +276,10 @@ pub struct Usage {
     pub total_tokens: Option<u64>,
     #[serde(default)]
     pub prompt_tokens_details: Option<UsageDetails>,
+    /// Provider-supplied cost in USD (OpenRouter sends this on some routes).
+    /// When present it wins over the config price table (PLAN.md Phase 5).
+    #[serde(default)]
+    pub cost: Option<f64>,
 }
 
 /// Prompt-token breakdown (cache hits land here on Anthropic via OpenRouter).

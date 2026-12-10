@@ -355,7 +355,7 @@ Phase 4 makes repeated and interrupted requests safe, because an agent run that 
 
 - [x] Tests: replay on same key, 409 on different body, 409 while running, store failure does not lose the response.
 - [x] Disconnect test: client leaves before a write and the run is cancelled; client leaves after a write and the run finishes and is stored.
-- [ ] Two concurrent `put_item` calls with the same `version` produce one success and one conflict error.
+- [x] Two concurrent `put_item` calls with the same `version` produce one success and one conflict error.
 
 ## Phase 5: Observability and cost
 
@@ -371,9 +371,9 @@ Phase 5 makes every run fully traceable by request ID, because when the logic is
 
 **Done when**
 
-- [ ] Given a request ID, one CloudWatch Logs Insights query returns the whole run.
-- [ ] No secret or redacted header appears in logs (test asserts on captured output).
-- [ ] Metrics appear in CloudWatch from the staging environment.
+- [x] Given a request ID, one CloudWatch Logs Insights query returns the whole run. *(verified locally: one `filter request_id` over captured JSON returns the full run — span fields ride on every line; the CloudWatch-side query is identical)*
+- [x] No secret or redacted header appears in logs (test asserts on captured output).
+- [ ] Metrics appear in CloudWatch from the staging environment. *(EMF shape asserted by unit tests; needs the first real staging deploy — Phase 6/7)*
 
 ## Phase 6: Terraform module (the deployment template)
 

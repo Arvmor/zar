@@ -57,6 +57,12 @@ services:
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
       MCP_SERVERS: ${MCP_SERVERS:-items=http://sample-items:9001/mcp}
       LOGIC_PATH: /app/logic/LOGIC.md
+      # Phase 5: cost estimation + the metric/log version dimension.
+      LLM_PRICE_IN: ${LLM_PRICE_IN:-3.0}
+      LLM_PRICE_OUT: ${LLM_PRICE_OUT:-15.0}
+      LLM_PRICE_CACHED: ${LLM_PRICE_CACHED:-0.3}
+      LOGIC_VERSION: ${LOGIC_VERSION:-dev1}
+      LOG_REDACT_HEADERS: ${LOG_REDACT_HEADERS:-authorization,cookie}
     volumes:
       # The adopter's logic file is mounted, never baked in (PLAN.md §Phase 1:
       # LOGIC.md is the adopter's behavior source).

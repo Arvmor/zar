@@ -17,3 +17,4 @@ pub mod mcpmgr;
 pub mod prompt;
 pub mod respond;
 pub mod runner;
+pub mod telemetry;
