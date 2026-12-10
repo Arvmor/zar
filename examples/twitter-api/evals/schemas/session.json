@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "signup/signin session",
+  "type": "object",
+  "required": ["token", "expires_at", "user"],
+  "properties": {
+    "token": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "expires_at": { "type": "string", "minLength": 1 },
+    "user": {
+      "type": "object",
+      "required": ["id", "username", "display_name", "bio", "location", "website", "version", "created_at"],
+      "properties": {
+        "id": { "type": "string", "minLength": 36, "maxLength": 36 },
+        "username": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,15}$" },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "version": { "type": "integer", "minimum": 1 }
+      },
+      "not": { "anyOf": [{ "required": ["password_hash"] }, { "required": ["password"] }] }
+    }
+  },
+  "additionalProperties": false
+}

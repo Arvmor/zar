@@ -1,0 +1,14 @@
+name: unfollow (idempotent)
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: DELETE
+  path: /users/eval_bob/follow
+  headers:
+    authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+expect:
+  status: 200
+  body_subset:
+    username: eval_bob
+    following: false
+runs: 2

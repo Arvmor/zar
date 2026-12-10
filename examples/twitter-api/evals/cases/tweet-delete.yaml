@@ -1,0 +1,13 @@
+name: the author deletes their tweet
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: DELETE
+  path: /tweets/00000000-0000-4000-8000-00000000f001
+  headers:
+    authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    idempotency-key: eval-tweet-delete
+expect:
+  status: 200
+  body_subset:
+    deleted: 00000000-0000-4000-8000-00000000f001

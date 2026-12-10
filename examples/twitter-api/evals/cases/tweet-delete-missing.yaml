@@ -1,0 +1,10 @@
+name: deleting a tweet that does not exist is 404
+request:
+  method: DELETE
+  path: /tweets/00000000-0000-4000-8000-0000000dead0
+  headers:
+    authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+expect:
+  status: 404
+  body_subset:
+    error: not_found

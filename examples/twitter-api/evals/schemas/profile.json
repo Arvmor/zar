@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "profile (user + counts)",
+  "type": "object",
+  "required": [
+    "id", "username", "display_name", "bio", "location", "website", "version", "created_at",
+    "followers_count", "following_count", "tweets_count"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 36, "maxLength": 36 },
+    "username": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,15}$" },
+    "display_name": { "type": "string", "minLength": 1, "maxLength": 50 },
+    "bio": { "type": "string", "maxLength": 160 },
+    "location": { "type": "string", "maxLength": 30 },
+    "website": { "type": "string", "maxLength": 100 },
+    "version": { "type": "integer", "minimum": 1 },
+    "followers_count": { "type": "integer", "minimum": 0 },
+    "following_count": { "type": "integer", "minimum": 0 },
+    "tweets_count": { "type": "integer", "minimum": 0 }
+  },
+  "not": { "anyOf": [{ "required": ["password_hash"] }, { "required": ["password"] }] }
+}

@@ -1,0 +1,19 @@
+name: the author edits their tweet
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: PATCH
+  path: /tweets/00000000-0000-4000-8000-00000000f001
+  headers:
+    authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    idempotency-key: eval-tweet-edit
+  body:
+    body: first tweet (edited)
+    version: 1
+expect:
+  status: 200
+  body_subset:
+    id: 00000000-0000-4000-8000-00000000f001
+    body: first tweet (edited)
+    version: 2
+  body_schema: ../schemas/tweet.json

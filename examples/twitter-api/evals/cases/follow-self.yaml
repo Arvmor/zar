@@ -1,0 +1,12 @@
+name: following yourself is rejected
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: POST
+  path: /users/eval_bob/follow
+  headers:
+    authorization: Bearer bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+expect:
+  status: 400
+  body_subset:
+    error: cannot_follow_self

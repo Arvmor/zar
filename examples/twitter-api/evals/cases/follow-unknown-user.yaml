@@ -1,0 +1,10 @@
+name: following a user that does not exist is 404
+request:
+  method: POST
+  path: /users/nobody_here/follow
+  headers:
+    authorization: Bearer bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+expect:
+  status: 404
+  body_subset:
+    error: not_found

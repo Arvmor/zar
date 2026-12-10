@@ -1,0 +1,19 @@
+name: edit profile updates only the sent fields
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: PATCH
+  path: /me
+  headers:
+    authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    idempotency-key: eval-profile-edit
+  body:
+    bio: "it's me"
+    website: https://example.com
+expect:
+  status: 200
+  body_subset:
+    username: eval_alice
+    display_name: Alice
+    bio: "it's me"
+    website: https://example.com
