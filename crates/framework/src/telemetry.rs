@@ -89,9 +89,14 @@ impl Prices {
 /// One metric sample: name and value.
 pub type Sample<'a> = (&'a str, f64);
 
+/// CloudWatch namespace for EMF metrics. The EMF spec makes `Namespace` a
+/// REQUIRED member of the metric directive — without it CloudWatch publishes
+/// nothing. Kept as one constant so the Terraform alarms can find the metrics.
+pub const DEFAULT_EMF_NAMESPACE: &str = "AgentBackend";
+
 /// Build an EMF document. `dimensions` are (dimension name, value) pairs —
 /// the same values go on every sample (one run = one document).
-pub fn emf_document(samples: &[Sample<'_>], dimensions: &[(&str, &str)]) -> Value {
+pub fn emf_document(samples: &[Sample<'_>], dimensions: &[(&str, &str)], namespace: &str) -> Value {
     let metric_names: Vec<Value> = samples
         .iter()
         .map(|(name, _)| json!({"Name": name, "Unit": "None", "Storage": "Standard"}))
@@ -101,6 +106,7 @@ pub fn emf_document(samples: &[Sample<'_>], dimensions: &[(&str, &str)]) -> Valu
         "_aws": {
             "Timestamp": now_millis(),
             "CloudWatchMetrics": [{
+                "Namespace": namespace,
                 "Metrics": metric_names,
                 "Dimensions": [dim_names],
             }],
@@ -117,8 +123,8 @@ pub fn emf_document(samples: &[Sample<'_>], dimensions: &[(&str, &str)]) -> Valu
 
 /// Print EMF documents, one JSON line each, on stdout. The CloudWatch agent
 /// (or any EMF-aware log collector) picks them up from the container log.
-pub fn emit_emf(samples: &[Sample<'_>], dimensions: &[(&str, &str)]) {
-    println!("{}", emf_document(samples, dimensions));
+pub fn emit_emf(samples: &[Sample<'_>], dimensions: &[(&str, &str)], namespace: &str) {
+    println!("{}", emf_document(samples, dimensions, namespace));
 }
 
 fn now_millis() -> i64 {
@@ -146,14 +152,16 @@ pub fn in_flight_add(delta: i64) {
 
 /// Publish `in_flight` as an EMF gauge every `interval`, forever. The task
 /// lives for the whole process (the adapter exits to stop it).
-pub fn spawn_in_flight_reporter(logic_version: Option<&str>, interval: std::time::Duration) {
-    let version = logic_version.unwrap_or("none").to_string();
+pub fn spawn_in_flight_reporter(obs: Observability, interval: std::time::Duration) {
+    let namespace = obs.emf_namespace().to_string();
+    let version = obs.logic_version_dim().to_string();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(interval).await;
             emit_emf(
                 &[("in_flight", in_flight() as f64)],
-                &[("LogicVersion", &version)],
+                &[("LogicVersion", version.as_str())],
+                namespace.as_str(),
             );
         }
     });
@@ -164,18 +172,40 @@ pub fn spawn_in_flight_reporter(logic_version: Option<&str>, interval: std::time
 // ---------------------------------------------------------------------------
 
 /// What the runner needs to make every run observable: the version tag for
-/// log/metric dimensions, the price table for cost, and the redaction list.
-#[derive(Debug, Clone, Default)]
+/// log/metric dimensions, the price table for cost, the redaction list, and
+/// the EMF namespace CloudWatch metrics land in.
+#[derive(Debug, Clone)]
 pub struct Observability {
     pub logic_version: Option<String>,
     pub prices: Prices,
     pub redact: Vec<String>,
+    pub emf_namespace: String,
+}
+
+impl Default for Observability {
+    fn default() -> Self {
+        Self {
+            logic_version: None,
+            prices: Prices::default(),
+            redact: Vec::new(),
+            emf_namespace: DEFAULT_EMF_NAMESPACE.to_string(),
+        }
+    }
 }
 
 impl Observability {
     /// The `LogicVersion` dimension value ("none" when unset).
     pub fn logic_version_dim(&self) -> &str {
         self.logic_version.as_deref().unwrap_or("none")
+    }
+
+    /// The EMF namespace (falls back to the constant when blank).
+    pub fn emf_namespace(&self) -> &str {
+        if self.emf_namespace.is_empty() {
+            DEFAULT_EMF_NAMESPACE
+        } else {
+            &self.emf_namespace
+        }
     }
 }
 
@@ -233,8 +263,11 @@ mod tests {
         let doc = emf_document(
             &[("requests", 1.0), ("run_duration_ms", 42.0)],
             &[("Outcome", "responded"), ("LogicVersion", "v3")],
+            "TestNamespace",
         );
         let cm = &doc["_aws"]["CloudWatchMetrics"][0];
+        // Namespace is a REQUIRED member of the metric directive.
+        assert_eq!(cm["Namespace"], "TestNamespace");
         assert_eq!(cm["Metrics"][0]["Name"], "requests");
         // `Dimensions` is an array of dimension *sets*; one set here.
         assert_eq!(cm["Dimensions"][0][0], "Outcome");

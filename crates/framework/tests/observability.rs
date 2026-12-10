@@ -227,6 +227,7 @@ fn obs() -> Observability {
             cached_per_m: Some(0.3),
         },
         redact: vec!["authorization".to_string(), "cookie".to_string()],
+        emf_namespace: telemetry::DEFAULT_EMF_NAMESPACE.to_string(),
     }
 }
 

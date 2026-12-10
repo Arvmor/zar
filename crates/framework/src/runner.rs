@@ -485,6 +485,13 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
         let response_body = record.response_body.clone().unwrap_or_default();
         let outcome = record.outcome.to_string();
         let logic_version = self.obs.logic_version_dim();
+        // Low-cardinality sibling of `outcome` for alarms: CloudWatch alarm
+        // dimensions cannot wildcard, so alarms filter on this instead of the
+        // per-code `outcome` values.
+        let outcome_class = match record.outcome {
+            RunOutcome::Responded { .. } => "responded",
+            RunOutcome::Failed { .. } => "failed",
+        };
 
         tracing::info!(
             target: "agent_backend::run",
@@ -526,8 +533,10 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
             ],
             &[
                 ("Outcome", outcome.as_str()),
+                ("OutcomeClass", outcome_class),
                 ("LogicVersion", logic_version),
             ],
+            self.obs.emf_namespace(),
         );
     }
 }

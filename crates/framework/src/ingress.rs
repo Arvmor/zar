@@ -181,6 +181,7 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
             ("Outcome", &response.status().as_u16().to_string()),
             ("LogicVersion", &logic_version),
         ],
+        telemetry::DEFAULT_EMF_NAMESPACE,
     );
     response
 }
@@ -252,6 +253,7 @@ async fn handle_inner<R: Runner>(
                         state.cfg.logic.version.as_deref().unwrap_or("none"),
                     ),
                 ],
+                telemetry::DEFAULT_EMF_NAMESPACE,
             );
             return AppError::Rejected { status, request_id }.into_response();
         }

@@ -91,28 +91,27 @@ async fn main() -> anyhow::Result<()> {
         framework::config::ToolChoiceMode::Auto => framework::llm::ToolChoice::Auto,
         framework::config::ToolChoiceMode::Required => framework::llm::ToolChoice::Required,
     };
+    let obs = telemetry::Observability {
+        logic_version: cfg.logic.version.clone(),
+        prices: telemetry::Prices {
+            in_per_m: cfg.llm.price_in,
+            out_per_m: cfg.llm.price_out,
+            cached_per_m: cfg.llm.price_cached,
+        },
+        redact: cfg.headers.redact.clone(),
+        emf_namespace: telemetry::DEFAULT_EMF_NAMESPACE.to_string(),
+    };
     let runner = AgentRunner::new(
         Arc::new(provider),
         Arc::new(prompt),
         Arc::new(manager),
         cfg.budgets.clone(),
         tool_choice,
-        telemetry::Observability {
-            logic_version: cfg.logic.version.clone(),
-            prices: telemetry::Prices {
-                in_per_m: cfg.llm.price_in,
-                out_per_m: cfg.llm.price_out,
-                cached_per_m: cfg.llm.price_cached,
-            },
-            redact: cfg.headers.redact.clone(),
-        },
+        obs.clone(),
     );
     // Phase 5: republish the in_flight gauge as EMF every 10 s — the metric
     // the module's autoscaling policy targets.
-    telemetry::spawn_in_flight_reporter(
-        cfg.logic.version.as_deref(),
-        std::time::Duration::from_secs(10),
-    );
+    telemetry::spawn_in_flight_reporter(obs, std::time::Duration::from_secs(10));
     tracing::info!(
         model = %cfg.llm.model,
         fallback = ?cfg.llm.fallback_model,
