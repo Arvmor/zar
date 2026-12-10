@@ -107,6 +107,22 @@ run "remote_server_is_wired_by_url_and_secret" {
   }
 }
 
+run "egress_host_drops_port_and_userinfo" {
+  command = plan
+
+  variables {
+    remote_mcp_servers = {
+      neon  = { url = "https://mcp.neon.tech:443/mcp?projectId=p-1" }
+      other = { url = "https://user@mcp.example.com/mcp" }
+    }
+  }
+
+  assert {
+    condition     = contains(local.remote_mcp_hosts, "mcp.neon.tech") && contains(local.remote_mcp_hosts, "mcp.example.com") && length(local.remote_mcp_hosts) == 2
+    error_message = "the firewall matches SNI, so egress entries must be bare hostnames"
+  }
+}
+
 run "remote_server_rejects_plain_http" {
   command         = plan
   expect_failures = [var.remote_mcp_servers]

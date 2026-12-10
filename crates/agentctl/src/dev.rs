@@ -325,12 +325,13 @@ fn build_compose(
     for (k, v) in &adapter_env {
         yaml.push_str(&format!("      {k}: {}\n", q(v)));
     }
-    yaml.push_str(&format!(
-        "    ports:\n      - \"{}:8080\"\n    depends_on:\n",
-        cfg.port
-    ));
-    for d in &depends {
-        yaml.push_str(&format!("      - {d}\n"));
+    yaml.push_str(&format!("    ports:\n      - \"{}:8080\"\n", cfg.port));
+    // Compose rejects an empty `depends_on:` (remote-only MCP + real LLM).
+    if !depends.is_empty() {
+        yaml.push_str("    depends_on:\n");
+        for d in &depends {
+            yaml.push_str(&format!("      - {d}\n"));
+        }
     }
     yaml.push_str("\nvolumes:\n  dynamodb-data:\n");
     Ok(yaml)

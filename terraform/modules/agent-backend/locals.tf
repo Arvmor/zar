@@ -35,9 +35,10 @@ locals {
     { for name, s in var.remote_mcp_servers : name => s.url },
   )
 
-  # Remote MCP hosts are egress targets alongside the LLM host.
+  # Remote MCP hosts are egress targets alongside the LLM host. The firewall
+  # matches on TLS SNI, so keep the bare hostname: no userinfo, no port.
   remote_mcp_hosts = distinct([
-    for name, s in var.remote_mcp_servers : regex("^https://([^/?#]+)", s.url)[0]
+    for name, s in var.remote_mcp_servers : regex("^https://(?:[^@/?#]*@)?([^:/?#]+)", s.url)[0]
   ])
   mcp_servers_env = join(",", [
     for name in sort(keys(local.mcp_server_urls)) : "${name}=${local.mcp_server_urls[name]}"
