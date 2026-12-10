@@ -203,21 +203,18 @@ async fn cmd_validate(config: &Path, mcp: bool) -> Result<u8> {
                         .iter()
                         .map(|(name, s)| (name.clone(), s.host_url()))
                         .collect();
-                    let auth: std::collections::BTreeMap<String, String> = cfg
-                        .mcp_servers
-                        .iter()
-                        .filter_map(|(name, s)| {
-                            let token = std::env::var(s.auth_env.as_ref()?).ok()?;
-                            Some((name.clone(), token))
-                        })
-                        .collect();
-                    match framework::mcpmgr::Manager::connect_all(
-                        &servers,
-                        &auth,
-                        std::time::Duration::from_secs(60),
-                    )
-                    .await
-                    {
+                    let connected = match cfg.mcp_auth_tokens() {
+                        Ok(auth) => {
+                            framework::mcpmgr::Manager::connect_all(
+                                &servers,
+                                &auth,
+                                std::time::Duration::from_secs(60),
+                            )
+                            .await
+                        }
+                        Err(e) => Err(format!("{e:#}")),
+                    };
+                    match connected {
                         Ok(manager) => {
                             let tools = manager.tools();
                             println!("  PASS  MCP tools listed: {}", tools.len());

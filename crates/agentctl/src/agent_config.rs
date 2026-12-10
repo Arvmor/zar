@@ -242,12 +242,7 @@ impl AgentConfig {
             let Some(var) = &server.auth_env else {
                 continue;
             };
-            if std::env::var(var)
-                .map(|v| v.trim().is_empty())
-                .unwrap_or(true)
-            {
-                bail!("mcp_servers.{name}: set {var} in the environment (auth_env)");
-            }
+            read_token(name, var)?;
             out.push((
                 format!(
                     "{}{}",
@@ -258,6 +253,27 @@ impl AgentConfig {
             ));
         }
         Ok(out)
+    }
+
+    /// Server name → bearer token, read (and trimmed, as the adapter does)
+    /// from each server's `auth_env`. Fails on any unset or empty variable so
+    /// `validate --mcp` never silently connects without credentials.
+    pub fn mcp_auth_tokens(&self) -> Result<BTreeMap<String, String>> {
+        let mut out = BTreeMap::new();
+        for (name, server) in &self.mcp_servers {
+            if let Some(var) = &server.auth_env {
+                out.insert(name.clone(), read_token(name, var)?);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The trimmed, non-empty value of `var`, the token for server `name`.
+fn read_token(name: &str, var: &str) -> Result<String> {
+    match std::env::var(var) {
+        Ok(v) if !v.trim().is_empty() => Ok(v.trim().to_string()),
+        _ => bail!("mcp_servers.{name}: set {var} in the environment (auth_env)"),
     }
 }
 
@@ -314,6 +330,8 @@ mcp_servers:
              sample_items=http://sample-items:9001/mcp"
         );
         let err = cfg.mcp_auth_env().unwrap_err().to_string();
+        assert!(err.contains("AGENTCTL_TEST_UNSET_TOKEN_VAR"), "{err}");
+        let err = cfg.mcp_auth_tokens().unwrap_err().to_string();
         assert!(err.contains("AGENTCTL_TEST_UNSET_TOKEN_VAR"), "{err}");
     }
 
