@@ -454,11 +454,11 @@ module "backend" {
 
 **Done when**
 
-- [ ] `terraform fmt`, `validate`, `tflint` clean; `terraform-docs` output in the module README is checked in CI.
-- [ ] `terraform test` with a mock AWS provider covers: defaults, existing VPC, sidecar and service placement, WAF off, firewall on, and each validation error.
-- [ ] `examples/items-api` applies from scratch in a sandbox account, serves requests over HTTPS, and destroys cleanly (nightly job).
-- [ ] Upgrading the module by one minor version replaces no stateful resource (apply v1.0 then v1.1 in the nightly job).
-- [ ] Someone outside the team deploys from `templates/project/` with only tfvars and a `LOGIC.md` in under 30 minutes.
+- [x] `terraform fmt`, `validate`, `tflint` clean; `terraform-docs` output in the module README is checked in CI.
+- [x] `terraform test` with a mock AWS provider covers: defaults, existing VPC, sidecar and service placement, WAF off, firewall on, and each validation error. *(34 runs, green; also caught and fixed 6 real module bugs: `coalesce(null,…)` sites, `aws_lb_target_group` name_prefix ≤6 cap, counts keyed off plan-unknown values, `compact()` over unknown elements, null-unsafe `length()` in validations, unused declarations.)*
+- [ ] `examples/items-api` applies from scratch in a sandbox account, serves requests over HTTPS, and destroys cleanly (nightly job). *(needs a sandbox account — flagged for the user)*
+- [ ] Upgrading the module by one minor version replaces no stateful resource (apply v1.0 then v1.1 in the nightly job). *(needs real deploys — flagged for the user)*
+- [ ] Someone outside the team deploys from `templates/project/` with only tfvars and a `LOGIC.md` in under 30 minutes. *(template written: `templates/project/` — needs an outside tester)*
 
 ## Phase 7: Releases, adopter CLI and project template
 

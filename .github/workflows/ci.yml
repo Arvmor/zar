@@ -33,6 +33,55 @@ jobs:
           cargo install cargo-deny --locked
           cargo deny check
 
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform/modules/agent-backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17"
+
+      - name: fmt
+        run: terraform fmt -check -recursive
+
+      - name: init
+        run: terraform init -backend=false
+
+      - name: validate
+        run: terraform validate
+
+      - name: test (mock provider)
+        run: terraform test
+
+      - name: tflint
+        uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+
+      - name: tflint init
+        run: tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+
+      - name: tflint (root module + submodules)
+        run: |
+          set -e
+          tflint --config "$GITHUB_WORKSPACE/.tflint.hcl" --chdir .
+          for d in modules/*/; do
+            tflint --config "$GITHUB_WORKSPACE/.tflint.hcl" --chdir "$d"
+          done
+
+      - name: terraform-docs (READMEs up to date)
+        run: |
+          set -e
+          curl -sL https://github.com/terraform-docs/terraform-docs/releases/download/v0.25.1/terraform-docs-v0.25.1-linux-amd64.tar.gz | tar -xz terraform-docs
+          TFDOC="$PWD/terraform-docs"
+          for d in . modules/*/; do
+            (cd "$d" && "$TFDOC" markdown . --output-check)
+          done
+
   compose-e2e:
     # Phase 3 adds the full request-path e2e; for now just prove the stack boots.
     runs-on: ubuntu-latest

@@ -1,0 +1,93 @@
+name: deploy
+
+on:
+  pull_request:
+    paths:
+      - LOGIC.md
+      - Dockerfile
+      - evals/**
+      - terraform/**
+  push:
+    branches: [main]
+    paths:
+      - LOGIC.md
+      - Dockerfile
+      - evals/**
+      - terraform/**
+
+permissions:
+  id-token: write # OIDC: assume the AWS deploy role, no long-lived keys
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # PRs: build the image, run evals against staging, and show a terraform plan.
+  staging:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.IMAGE_NAME }}:pr-${{ github.event.pull_request.number }}
+
+      # Phase 7: agentctl eval runs the evals/cases/*.yaml suite here and
+      # fails the PR when the broken LOGIC.md regresses staging behaviour.
+
+      - uses: hashicorp/setup-terraform@v3
+      - name: Plan
+        working-directory: terraform
+        run: |
+          terraform init -backend-config=backend.hcl
+          terraform plan -no-color -out=plan.tfplan \
+            -var-file=terraform.tfvars \
+            -var="image_tag=pr-${{ github.event.pull_request.number }}"
+
+  # main: deploy prod. The module's blue/green strategy (CodeDeploy) does the
+  # traffic shift; a forced alarm rolls back automatically.
+  production:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.IMAGE_NAME }}:sha-${{ github.sha }}
+
+      - uses: hashicorp/setup-terraform@v3
+      - name: Apply
+        working-directory: terraform
+        run: |
+          terraform init -backend-config=backend.hcl
+          terraform apply -auto-approve \
+            -var-file=terraform.tfvars \
+            -var="environment=prod" \
+            -var="image_tag=sha-${{ github.sha }}"

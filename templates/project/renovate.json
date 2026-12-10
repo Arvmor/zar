@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "terraform": {
+    "enabled": true
+  },
+  "dockerfile": {
+    "enabled": true
+  },
+  "github-actions": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Keep the framework base image pinned and updated by Renovate.",
+      "matchManagers": ["docker-compose", "dockerfile"],
+      "matchFileNames": ["Dockerfile"],
+      "schedule": ["before 6am on monday"]
+    }
+  ]
+}

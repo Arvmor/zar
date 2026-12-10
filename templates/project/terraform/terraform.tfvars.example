@@ -1,0 +1,71 @@
+# Copy to terraform.tfvars and fill in. Never put API keys in here — the LLM
+# key lives in Secrets Manager and is referenced by ARN only.
+
+region         = "us-east-1"
+name           = "items-api"
+environment    = "staging"
+
+domain_name            = "items.example.com"
+certificate_arn        = "arn:aws:acm:us-east-1:123456789012:certificate/REPLACE"
+route53_zone_id        = null # set to create the alias record
+
+image_repository = "123456789012.dkr.ecr.us-east-1.amazonaws.com/items-api"
+image_tag        = "sha-REPLACE" # git SHA; CI fills this in
+
+llm_model              = "anthropic/claude-opus-5.5"
+llm_fallback_model      = null
+llm_base_url            = "https://openrouter.ai/api/v1"
+llm_api_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:openrouter-REPLACE"
+
+# Optional cost telemetry (USD per million tokens; see docs/CONFIG.md).
+llm_price_in_per_mtok     = null
+llm_price_out_per_mtok    = null
+llm_price_cached_per_mtok = null
+
+jev_mode = "stub" # "model" also requires jev_model
+jev_model = null
+
+mcp_servers = {
+  # sample-items ships in examples/mcp-servers/sample-items; publish it to ECR
+  # and list it here. placement "sidecar" shares the task (default).
+  # search = {
+  #   image     = "123456789012.dkr.ecr.us-east-1.amazonaws.com/sample-items:sha-REPLACE"
+  #   port      = 9001
+  #   placement = "sidecar"
+  # }
+}
+
+logic_source     = "image" # or "s3" with logic_s3_uri
+logic_s3_uri     = null
+logic_s3_version = null
+
+max_steps      = 25
+max_tokens     = 200000
+run_deadline_s = 300
+
+idempotency_enabled  = true
+idempotency_required = false # true => write requests need an Idempotency-Key header
+
+scaling_min        = 2
+scaling_max        = 20
+target_in_flight   = 20
+
+deployment_strategy = "rolling" # "blue_green" needs CodeDeploy roles; see module README
+
+network_firewall = false # opt-in egress allowlist (extra cost)
+egress_domains   = []
+
+alb_internal            = false
+waf_enabled             = true
+waf_rate_limit_per_5min = 2000
+
+network = {} # default: module creates the VPC
+
+log_retention_days = 30
+alarm_topic_arn    = null # SNS topic ARN for alarms
+
+task_cpu    = 512
+task_memory = 1024
+
+deletion_protection = true
+tags                = {}
