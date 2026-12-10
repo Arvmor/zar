@@ -42,6 +42,57 @@ and reaches app data only through the MCP sidecars.
 Non-goals for v1: response streaming, WebSockets, async job mode, multi-region.
 Prompt injection and latency are not design concerns for this use case.
 
+## Write correctness (Phase 4)
+
+Agents are non-deterministic and clients retry, so writes need three guards:
+
+1. **Idempotency keys.** For POST/PUT/PATCH/DELETE carrying an
+   `Idempotency-Key` header, the ingress handler claims the key before the
+   agent runs (`idempotency.rs`): claim → run → store the finished wire
+   response. A retry with the same key *and* the same request hash replays the
+   stored response without running the agent; a different body under the same
+   key gets 409 `idempotency_conflict`; a key still running gets 409
+   `idempotency_in_progress`. The request identity behind a key is SHA-256 of
+   `method + path + body`. Two stores implement `IdempotencyStore`:
+   `DynamoStore` (production, conditional put + TTL) and `MemoryStore` (dev /
+   tests; unset `IDEMPOTENCY_TABLE`).
+2. **Write tracking.** A tool call whose MCP `Tool.annotations.readOnlyHint`
+   is not `true` counts as a write (no annotation = write). Once a run invokes
+   a write tool, the run's shared `wrote` flag flips before the call is made.
+3. **Client-disconnect safety.** Each run executes in a `tokio::spawn`ed task
+   with a `CancellationToken`; the handler holds a drop guard. When axum drops
+   the handler because the client left, the guard cancels the run *only while
+   nothing has been written* — the claim is released so a retry starts fresh.
+   After a write, the run finishes on its own deadline and stores its response,
+   so a retry replays it instead of double-applying.
+
+Failure policy: a *claim* failure fails closed (503 — a write whose key cannot
+be claimed must not run); a *finish* failure is logged, never fatal (the client
+must not lose its response because the store did).
+
+**Additive error codes** (beyond the PLAN.md contract table, flagged for
+review): `idempotency_key_required` (400, `IDEMPOTENCY_REQUIRED=true` and no
+key) and `idempotency_unavailable` (503, fail-closed on store failure).
+
+## MCP tool design rules
+
+These rules keep agent-driven writes safe; `examples/mcp-servers/sample-items`
+is the reference implementation:
+
+- **One tool = one business operation.** A tool does one thing transactionally
+  (create, update-with-check, delete). Never expose raw query or generic
+  CRUD-passthrough tools: the agent composes business operations, not SQL.
+- **Optimistic locking on mutable resources.** Every mutable resource carries
+  a `version`; update tools take `expected_version` and fail with an actionable
+  message (including the current version) when it does not match. The framework
+  does not serialise agents against each other — the resource does.
+- **Validate at the tool boundary.** Trim, length-check and reject empty inputs
+  inside the MCP server, so a bad argument fails as a tool error result the
+  agent can see and correct, not as corrupted data.
+- **Annotate read-only tools** (`readOnlyHint = true`). The framework uses the
+  annotation to decide what counts as a write for disconnect safety; an
+  unannotated tool is treated as a write (conservative).
+
 ## Contracts
 
 These shapes are fixed; changing one is a breaking (major) change. The

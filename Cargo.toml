@@ -38,6 +38,7 @@ rmcp = { version = "3", default-features = false, features = ["transport-streama
 # AWS
 aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-sdk-dynamodb = "1"
+aws-smithy-types = "1"
 # Logs
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
@@ -46,6 +47,10 @@ thiserror = "2"
 anyhow = "1"
 # IDs
 ulid = "1"
+# Idempotency-key hashing (Phase 4)
+sha2 = "0.11"
+# Cancellation tokens for disconnect-safe runs (Phase 4)
+tokio-util = { version = "0.7", default-features = false }
 # CLI
 clap = { version = "4", features = ["derive"] }
 # Allocator

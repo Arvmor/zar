@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use framework::config::Config;
+use framework::idempotency::{IdempotencyStore, MemoryStore};
 use framework::ingress::{AppState, router};
 use framework::jev::GateKind;
 use framework::llm::openai::{OpenAiProvider, RetryPolicy};
@@ -101,10 +102,33 @@ async fn main() -> anyhow::Result<()> {
         "agent runner ready"
     );
 
+    // Phase 4: unset `IDEMPOTENCY_TABLE` runs the in-memory fake (dev);
+    // production sets it and the module creates the table.
+    let idem: Arc<dyn IdempotencyStore> = match cfg.idempotency.table.as_deref() {
+        Some(table) => {
+            match framework::idempotency::DynamoStore::new(table, cfg.idempotency.ttl_hours).await {
+                Ok(store) => {
+                    tracing::info!(%table, "idempotency store on DynamoDB");
+                    Arc::new(store)
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "idempotency store failed to start");
+                    eprintln!("{err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        None => {
+            tracing::info!("idempotency store: in-memory (IDEMPOTENCY_TABLE unset)");
+            Arc::new(MemoryStore::new(cfg.idempotency.ttl_hours))
+        }
+    };
+
     let state = Arc::new(AppState {
         cfg: Arc::clone(&cfg),
         gate,
         runner: Arc::new(runner),
+        idem,
         ready: AtomicBool::new(false),
     });
     state.ready.store(true, Ordering::Relaxed);

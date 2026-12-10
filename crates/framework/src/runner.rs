@@ -13,6 +13,7 @@
 //! * Provider failure after retries → 503 `llm_unavailable`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -38,6 +39,12 @@ pub trait ToolExecutor: Send + Sync + 'static {
         name: &str,
         arguments: &Value,
     ) -> impl std::future::Future<Output = Result<Value, String>> + Send;
+
+    /// Does invoking `name` change state? PLAN.md Phase 4: a tool whose MCP
+    /// annotations do not say `readOnlyHint: true` counts as a write; the
+    /// default answer is therefore "yes" for real executors and "no" for the
+    /// empty one (no tools connected → nothing was written).
+    fn is_write(&self, name: &str) -> bool;
 }
 
 /// Phase 2 placeholder: no MCP servers are connected yet, so every tool call
@@ -50,6 +57,10 @@ impl ToolExecutor for EmptyExecutor {
         Err(format!(
             "tool {name:?} is not connected (MCP servers land in Phase 3)"
         ))
+    }
+
+    fn is_write(&self, _name: &str) -> bool {
+        false
     }
 }
 
@@ -130,8 +141,8 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
 }
 
 impl<P: Provider, E: ToolExecutor> Runner for AgentRunner<P, E> {
-    async fn run(&self, env: &Envelope) -> Result<RespondArgs, AppError> {
-        match tokio::time::timeout(self.budgets.run_deadline, self.run_inner(env)).await {
+    async fn run(&self, env: &Envelope, wrote: Arc<AtomicBool>) -> Result<RespondArgs, AppError> {
+        match tokio::time::timeout(self.budgets.run_deadline, self.run_inner(env, wrote)).await {
             Ok(result) => result,
             Err(_) => {
                 // The run record lives inside `run_inner` and is lost with the
@@ -155,7 +166,11 @@ finish the run by calling the `respond` tool exactly once, with the complete HTT
 response (status, headers, body).";
 
 impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
-    async fn run_inner(&self, env: &Envelope) -> Result<RespondArgs, AppError> {
+    async fn run_inner(
+        &self,
+        env: &Envelope,
+        wrote: Arc<AtomicBool>,
+    ) -> Result<RespondArgs, AppError> {
         let started = Instant::now();
         let mut record = RunRecord {
             request_id: env.request_id.clone(),
@@ -264,7 +279,7 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
                 .cloned()
                 .collect();
             if !others.is_empty() {
-                match self.run_tool_calls(&others, &mut record).await {
+                match self.run_tool_calls(&others, &mut record, &wrote).await {
                     Ok(results) => messages.extend(results),
                     Err(code) => return Err(self.fail(&mut record, started, code)),
                 }
@@ -319,6 +334,7 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
         &self,
         calls: &[ToolCall],
         record: &mut RunRecord,
+        wrote: &AtomicBool,
     ) -> Result<Vec<ChatMessage>, &'static str> {
         let mut set = tokio::task::JoinSet::new();
         for call in calls {
@@ -327,6 +343,13 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
             let name = call.function.name.clone();
             let arguments = call.function.arguments.clone();
             let timeout = self.budgets.tool_timeout;
+            // PLAN.md Phase 4: a tool whose annotations do not say
+            // `readOnlyHint: true` marks the run as having written — even if
+            // the call itself later fails (the write may have landed).
+            if executor.is_write(&name) {
+                wrote.store(true, Ordering::Relaxed);
+                record.wrote = true;
+            }
             set.spawn(async move {
                 let started = Instant::now();
                 let parsed: Value = serde_json::from_str(&arguments).unwrap_or_else(|_| json!({}));
@@ -397,6 +420,8 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
             steps = record.steps,
             tool_calls = record.tool_calls.len(),
             tool_call_names = %record.tool_calls.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(","),
+            tool_call_outcomes = %record.tool_calls.iter().map(|t| format!("{}:{}", t.name, t.ok)).collect::<Vec<_>>().join(","),
+            wrote = record.wrote,
             tokens_in = record.tokens_in,
             tokens_out = record.tokens_out,
             tokens_cached = record.tokens_cached,

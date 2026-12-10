@@ -17,9 +17,14 @@ use crate::respond::RespondArgs;
 /// suspension points) could not be proven `Send`, breaking axum's `Handler`
 /// bound for generic runners.
 pub trait Runner: Send + Sync + 'static {
+    /// Run the envelope. `wrote` is the run's shared write flag (PLAN.md
+    /// Phase 4): the ingress handler uses it to decide, on client disconnect,
+    /// whether the run may still be cancelled. A run that has already invoked
+    /// a write tool must finish and store its result even if the client left.
     fn run(
         &self,
         env: &Envelope,
+        wrote: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> impl std::future::Future<Output = Result<RespondArgs, AppError>> + Send;
 }
 
@@ -28,7 +33,11 @@ pub trait Runner: Send + Sync + 'static {
 pub struct StubRunner;
 
 impl Runner for StubRunner {
-    async fn run(&self, _env: &Envelope) -> Result<RespondArgs, AppError> {
+    async fn run(
+        &self,
+        _env: &Envelope,
+        _wrote: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<RespondArgs, AppError> {
         Ok(RespondArgs {
             status: 200,
             headers: BTreeMap::new(),
@@ -55,7 +64,8 @@ mod tests {
             b"",
             "2026-12-09T00:00:00Z",
         );
-        let args = StubRunner.run(&env).await.unwrap();
+        let wrote = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let args = StubRunner.run(&env, wrote).await.unwrap();
         assert_eq!(args.status, 200);
         assert_eq!(args.body, Some(serde_json::json!({"stub": true})));
     }

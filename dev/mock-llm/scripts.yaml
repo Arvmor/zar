@@ -25,6 +25,31 @@
         - name: respond
           arguments: { status: 201, body: "${tool_result}" }
 
+# POST /race — optimistic-locking demo (PLAN.md Phase 4 Done-when): turn 1
+# seeds race-1 unconditionally (version becomes 1); turn 2 fires TWO put_item
+# calls with the same expected_version in one turn — the runner executes a
+# turn's tool calls concurrently, so exactly one wins and the other gets a
+# version-conflict error result (visible in the adapter log's
+# `tool_call_outcomes` field). Turn 3 reports.
+- match:
+    path: "/race"
+    method: POST
+  responses:
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: items__put_item
+          arguments: { id: "race-1", name: "race-seed" }
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: items__put_item
+          arguments: { id: "race-1", name: "racer-a", expected_version: 1 }
+        - name: items__put_item
+          arguments: { id: "race-1", name: "racer-b", expected_version: 1 }
+    - finish_reason: tool_calls
+      tool_calls:
+        - name: respond
+          arguments: { status: 200, body: "${tool_result}" }
+
 # GET /items/<id> — fetch one item by id.
 - match:
     path: "/items/"

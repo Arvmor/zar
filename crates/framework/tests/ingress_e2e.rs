@@ -63,7 +63,7 @@ impl MockRunner {
 }
 
 impl Runner for MockRunner {
-    async fn run(&self, env: &Envelope) -> Result<RespondArgs, AppError> {
+    async fn run(&self, env: &Envelope, _wrote: Arc<AtomicBool>) -> Result<RespondArgs, AppError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self
             .panic_prefixes
@@ -94,6 +94,7 @@ fn make_app<R: Runner>(cfg: Config, runner: R, ready: bool) -> axum::Router {
         cfg: Arc::new(cfg),
         gate,
         runner: Arc::new(runner),
+        idem: Arc::new(framework::idempotency::MemoryStore::new(24)),
         ready: AtomicBool::new(ready),
     });
     router(state)

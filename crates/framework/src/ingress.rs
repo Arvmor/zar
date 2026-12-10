@@ -18,10 +18,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use axum::{
     Router,
     extract::{Request, State},
-    http::{HeaderValue, StatusCode},
+    http::{HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
 };
+use tokio_util::sync::CancellationToken;
 use tower_http::catch_panic::{CatchPanicLayer, ResponseForPanic};
 use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
@@ -32,6 +33,7 @@ use crate::agent::Runner;
 use crate::config::Config;
 use crate::envelope::Envelope;
 use crate::httperr::AppError;
+use crate::idempotency::{self, Begin, IdempotencyStore, StoredResponse};
 use crate::jev::{GateKind, Verdict, check_with_timeout};
 use crate::respond;
 
@@ -82,9 +84,28 @@ pub struct AppState<R> {
     pub cfg: Arc<Config>,
     pub gate: GateKind,
     pub runner: Arc<R>,
+    /// Idempotency store for write-shaped requests (Phase 4).
+    pub idem: Arc<dyn IdempotencyStore>,
     /// Flips to true once config + `LOGIC.md` are loaded (Phase 3 adds MCP
     /// readiness); `/__health` answers 200 only while set.
     pub ready: AtomicBool,
+}
+
+/// Cancels a detached run when the handler future is dropped (client
+/// disconnect) — but only while nothing has been written (PLAN.md Phase 4).
+/// After a write, the spawned task finishes on its own deadline and stores
+/// the result under the idempotency key.
+struct DisconnectGuard {
+    token: CancellationToken,
+    wrote: Arc<AtomicBool>,
+}
+
+impl Drop for DisconnectGuard {
+    fn drop(&mut self) {
+        if !self.wrote.load(Ordering::Relaxed) {
+            self.token.cancel();
+        }
+    }
 }
 
 /// Build the adapter router: `/__health` plus a fallback that takes every
@@ -176,20 +197,162 @@ async fn handle<R: Runner>(State(state): State<Arc<AppState<R>>>, req: Request) 
         }
     }
 
-    // The agent.
-    match state.runner.run(&envelope).await {
-        Ok(args) => {
-            match respond::to_response(&args, &state.cfg.headers.response_allowlist, &request_id) {
-                Ok(resp) => resp,
-                Err(err) => {
-                    // Phase 2 retries the model once on a validation error; the
-                    // Phase 1 stub cannot fail validation, so this is 502 now.
-                    tracing::warn!(error = %err, "respond payload failed validation");
-                    AppError::InvalidAgentResponse { request_id }.into_response()
+    // Phase 4: idempotency for write-shaped methods.
+    let write_method = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+    let idem_key = if write_method {
+        envelope.headers.get("idempotency-key").cloned()
+    } else {
+        None
+    };
+    if write_method && state.cfg.idempotency.required && idem_key.is_none() {
+        return AppError::IdempotencyKeyRequired { request_id }.into_response();
+    }
+
+    let hash = match &idem_key {
+        Some(_) => idempotency::request_hash(&method, &path, &body),
+        None => String::new(),
+    };
+    if let Some(key) = &idem_key {
+        match state.idem.begin(key, &hash).await {
+            Err(err) => {
+                // Fail closed: a write whose key cannot be claimed must not run.
+                tracing::error!(error = %err, "idempotency store unavailable");
+                return AppError::IdempotencyUnavailable { request_id }.into_response();
+            }
+            Ok(Begin::Conflict) => {
+                return AppError::IdempotencyConflict { request_id }.into_response();
+            }
+            Ok(Begin::InProgress) => {
+                return AppError::IdempotencyInProgress { request_id }.into_response();
+            }
+            Ok(Begin::Replay(stored)) => {
+                tracing::info!(request_id, "idempotency replay");
+                return replay_response(stored);
+            }
+            Ok(Begin::Started) => {}
+        }
+    }
+
+    // The agent, detached from the handler future: axum drops the handler when
+    // the client leaves, so the run lives in its own task. The guard cancels it
+    // on disconnect only while nothing has been written; after a write the task
+    // finishes on its own deadline and stores the result under the key.
+    let wrote = Arc::new(AtomicBool::new(false));
+    let token = CancellationToken::new();
+    let run_task = {
+        let runner = Arc::clone(&state.runner);
+        let wrote_flag = Arc::clone(&wrote);
+        let wrote_after_run = Arc::clone(&wrote);
+        let cancel = token.clone();
+        let env = envelope.clone();
+        let idem = Arc::clone(&state.idem);
+        let key = idem_key.clone();
+        let hash = hash.clone();
+        tokio::spawn(async move {
+            let result = tokio::select! {
+                res = runner.run(&env, wrote_flag) => res,
+                _ = cancel.cancelled() => {
+                    // The handler is gone and nothing was written: drop the run.
+                    tracing::info!(request_id = %env.request_id, "run cancelled on client disconnect");
+                    Err(AppError::Internal {
+                        request_id: env.request_id.clone(),
+                    })
+                }
+            };
+            // Store policy (PLAN.md Phase 4): a run that finished — successfully,
+            // or with an error *after* a write — stores its wire response under
+            // the key, so a retry replays it instead of double-writing. A run
+            // cancelled before any write, or that failed before writing
+            // anything, releases the claim so the key can be claimed afresh.
+            // Store failures are logged, never fatal — the client must not lose
+            // its response because the store did.
+            if let Some(key) = &key {
+                let keep = result.is_ok() || wrote_after_run.load(Ordering::Relaxed);
+                let outcome = if keep {
+                    idem.finish(key, &hash, &stored_from_result(&result, &env.request_id))
+                        .await
+                } else {
+                    idem.release(key).await
+                };
+                if let Err(err) = outcome {
+                    tracing::error!(error = %err, request_id = %env.request_id, "idempotency cleanup failed");
                 }
             }
+            result
+        })
+    };
+    let _guard = DisconnectGuard {
+        token: token.clone(),
+        wrote: Arc::clone(&wrote),
+    };
+
+    match run_task.await {
+        Ok(result) => match result {
+            Ok(args) => {
+                match respond::to_response(
+                    &args,
+                    &state.cfg.headers.response_allowlist,
+                    &request_id,
+                ) {
+                    Ok(resp) => resp,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "respond payload failed validation");
+                        AppError::InvalidAgentResponse { request_id }.into_response()
+                    }
+                }
+            }
+            Err(err) => err.into_response(),
+        },
+        Err(join_err) => {
+            // A panicking run is a framework bug; the contract answer is 500.
+            tracing::error!(error = %join_err, "run task failed");
+            AppError::Internal { request_id }.into_response()
         }
-        Err(err) => err.into_response(),
+    }
+}
+
+/// Rebuild the wire response from a stored one (idempotency replay).
+fn replay_response(stored: StoredResponse) -> Response {
+    let status = StatusCode::from_u16(stored.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut builder = Response::builder().status(status);
+    for (name, value) in stored.headers {
+        let Ok(header_name) = HeaderName::from_bytes(name.as_bytes()) else {
+            continue;
+        };
+        let Ok(header_value) = HeaderValue::from_str(&value) else {
+            continue;
+        };
+        builder = builder.header(header_name, header_value);
+    }
+    let body = stored.body.map(axum::body::Body::from).unwrap_or_default();
+    builder
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// The wire-level shape of a finished run, for the idempotency store.
+fn stored_from_result(
+    result: &Result<crate::respond::RespondArgs, AppError>,
+    request_id: &str,
+) -> StoredResponse {
+    match result {
+        Ok(args) => StoredResponse {
+            status: args.status as u16,
+            headers: args
+                .headers
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            body: args.body.as_ref().map(ToString::to_string),
+        },
+        Err(err) => StoredResponse {
+            status: err.status(),
+            headers: Vec::new(),
+            body: Some(
+                serde_json::json!({"error": {"code": err.code(), "request_id": request_id}})
+                    .to_string(),
+            ),
+        },
     }
 }
 

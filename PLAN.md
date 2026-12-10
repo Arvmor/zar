@@ -353,8 +353,8 @@ Phase 4 makes repeated and interrupted requests safe, because an agent run that 
 
 **Done when**
 
-- [ ] Tests: replay on same key, 409 on different body, 409 while running, store failure does not lose the response.
-- [ ] Disconnect test: client leaves before a write and the run is cancelled; client leaves after a write and the run finishes and is stored.
+- [x] Tests: replay on same key, 409 on different body, 409 while running, store failure does not lose the response.
+- [x] Disconnect test: client leaves before a write and the run is cancelled; client leaves after a write and the run finishes and is stored.
 - [ ] Two concurrent `put_item` calls with the same `version` produce one success and one conflict error.
 
 ## Phase 5: Observability and cost

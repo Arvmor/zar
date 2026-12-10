@@ -39,6 +39,10 @@ pub struct Manager {
     routes: BTreeMap<String, String>,
     /// The frozen tool list, fed to [`crate::prompt::Prompt::build`].
     tools: Vec<ChatTool>,
+    /// Qualified tool names that count as writes (PLAN.md Phase 4): every
+    /// tool whose MCP annotations do not say `readOnlyHint: true`. Frozen
+    /// at startup, read per call.
+    write_tools: std::collections::HashSet<String>,
     /// Live sessions, keyed by server name; swapped on reconnect. Shared
     /// through `Arc` so concurrent calls ride one connection per server.
     sessions: tokio::sync::Mutex<BTreeMap<String, Arc<Client>>>,
@@ -84,6 +88,7 @@ impl Manager {
         let mut sessions: BTreeMap<String, Arc<Client>> = BTreeMap::new();
         let mut routes: BTreeMap<String, String> = BTreeMap::new();
         let mut tools: Vec<ChatTool> = Vec::new();
+        let mut write_tools: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         while let Some(result) = joined.join_next().await {
             let (name, _url, client, listed) = match result {
@@ -101,6 +106,15 @@ impl Manager {
                 if routes.insert(qualified.clone(), name.clone()).is_some() {
                     return Err(format!("duplicate MCP tool name {qualified:?}"));
                 }
+                // No `readOnlyHint: true` annotation ⇒ counts as a write.
+                let read_only = tool
+                    .annotations
+                    .as_ref()
+                    .and_then(|a| a.read_only_hint)
+                    .unwrap_or(false);
+                if !read_only {
+                    write_tools.insert(qualified.clone());
+                }
                 tools.push(chat_tool(&qualified, &tool));
             }
         }
@@ -109,6 +123,7 @@ impl Manager {
             servers: manager_servers,
             routes,
             tools,
+            write_tools,
             sessions: tokio::sync::Mutex::new(sessions),
             tool_timeout,
         })
@@ -196,6 +211,10 @@ impl Manager {
 impl ToolExecutor for Manager {
     async fn call(&self, name: &str, arguments: &Value) -> Result<Value, String> {
         self.call(name, arguments).await
+    }
+
+    fn is_write(&self, name: &str) -> bool {
+        self.write_tools.contains(name)
     }
 }
 

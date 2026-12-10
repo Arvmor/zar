@@ -32,6 +32,16 @@ pub enum AppError {
     /// Same idempotency key still running.
     #[error("idempotency in progress")]
     IdempotencyInProgress { request_id: String },
+    /// `IDEMPOTENCY_REQUIRED=true` and a write-shaped request arrived
+    /// without an `Idempotency-Key` header. (Phase 4 addition to the
+    /// contract error table; documented in docs/ARCHITECTURE.md.)
+    #[error("idempotency key required")]
+    IdempotencyKeyRequired { request_id: String },
+    /// The idempotency store itself failed (e.g. DynamoDB down). Fail
+    /// closed: a write whose key cannot be claimed must not run. (Phase 4
+    /// addition; documented in docs/ARCHITECTURE.md.)
+    #[error("idempotency store unavailable")]
+    IdempotencyUnavailable { request_id: String },
     /// `respond` payload failed validation twice.
     #[error("invalid agent response")]
     InvalidAgentResponse { request_id: String },
@@ -58,6 +68,8 @@ impl AppError {
             AppError::LlmUnavailable { .. } => "llm_unavailable",
             AppError::IdempotencyConflict { .. } => "idempotency_conflict",
             AppError::IdempotencyInProgress { .. } => "idempotency_in_progress",
+            AppError::IdempotencyKeyRequired { .. } => "idempotency_key_required",
+            AppError::IdempotencyUnavailable { .. } => "idempotency_unavailable",
             AppError::InvalidAgentResponse { .. } => "invalid_agent_response",
             AppError::AgentBudgetExceeded { .. } => "agent_budget_exceeded",
             AppError::AgentDeadlineExceeded { .. } => "agent_deadline_exceeded",
@@ -71,7 +83,9 @@ impl AppError {
             AppError::Rejected { status, .. } => *status,
             AppError::PayloadTooLarge { .. } => 413,
             AppError::JevUnavailable { .. } | AppError::LlmUnavailable { .. } => 503,
+            AppError::IdempotencyUnavailable { .. } => 503,
             AppError::IdempotencyConflict { .. } | AppError::IdempotencyInProgress { .. } => 409,
+            AppError::IdempotencyKeyRequired { .. } => 400,
             AppError::InvalidAgentResponse { .. } => 502,
             AppError::AgentBudgetExceeded { .. } | AppError::Internal { .. } => 500,
             AppError::AgentDeadlineExceeded { .. } => 504,
@@ -86,6 +100,8 @@ impl AppError {
             | AppError::LlmUnavailable { request_id }
             | AppError::IdempotencyConflict { request_id }
             | AppError::IdempotencyInProgress { request_id }
+            | AppError::IdempotencyKeyRequired { request_id }
+            | AppError::IdempotencyUnavailable { request_id }
             | AppError::InvalidAgentResponse { request_id }
             | AppError::AgentBudgetExceeded { request_id }
             | AppError::AgentDeadlineExceeded { request_id }

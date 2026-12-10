@@ -17,13 +17,19 @@ http-body-util = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_norway = { workspace = true }
 regex = { workspace = true }
 base64 = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 ulid = { workspace = true }
 rmcp = { workspace = true }
+sha2 = { workspace = true }
+tokio-util = { workspace = true }
+# Idempotency store on DynamoDB (Phase 4); unset IDEMPOTENCY_TABLE uses the
+# in-memory fake instead.
+aws-config = { workspace = true }
+aws-sdk-dynamodb = { workspace = true }
+aws-smithy-types = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
