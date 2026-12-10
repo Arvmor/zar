@@ -108,6 +108,21 @@ variable "mcp_servers" {
   default = {}
 }
 
+variable "remote_mcp_servers" {
+  description = "Vendor-hosted MCP servers: name => { url, auth_secret_arn } (token in Secrets Manager, by ARN only)."
+  type = map(object({
+    url             = string
+    auth_secret_arn = optional(string)
+  }))
+  default = {}
+}
+
+variable "envelope_header_allowlist" {
+  description = "Request headers copied into the envelope; null keeps the framework default. Add \"authorization\" when LOGIC.md authenticates callers."
+  type        = list(string)
+  default     = null
+}
+
 variable "logic_source" {
   description = "image | s3."
   type        = string

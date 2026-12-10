@@ -186,6 +186,11 @@ fn build_compose(
     }
 
     for (name, server) in &cfg.mcp_servers {
+        // Remote servers run elsewhere; the adapter dials their URL.
+        if server.url.is_some() {
+            continue;
+        }
+        let port = server.port.unwrap_or_default();
         yaml.push_str(&format!("  {name}:\n"));
         match (&server.build, &server.image) {
             (Some(build), None) => {
@@ -219,10 +224,7 @@ fn build_compose(
                 yaml.push_str(&format!("      {k}: {}\n", q(v)));
             }
         }
-        yaml.push_str(&format!(
-            "    ports:\n      - \"{}:{}\"\n",
-            server.port, server.port
-        ));
+        yaml.push_str(&format!("    ports:\n      - \"{port}:{port}\"\n"));
         if cfg.dynamodb {
             yaml.push_str("    depends_on:\n      - dynamodb\n");
         }
@@ -272,7 +274,23 @@ fn build_compose(
     if !mcp_env.is_empty() {
         adapter_env.push(("MCP_SERVERS".into(), mcp_env));
     }
-    let mut depends: Vec<String> = cfg.mcp_servers.keys().cloned().collect();
+    // Tokens stay out of the generated file: compose interpolates `${VAR}`
+    // from the environment `docker compose` inherits from this process.
+    for (adapter_var, host_var) in cfg.mcp_auth_env()? {
+        adapter_env.push((adapter_var, format!("${{{host_var}}}")));
+    }
+    for (k, v) in &cfg.adapter_env {
+        if adapter_env.iter().any(|(managed, _)| managed == k) {
+            bail!("adapter_env.{k}: agentctl derives this variable from agent.yaml; remove it");
+        }
+        adapter_env.push((k.clone(), v.clone()));
+    }
+    let mut depends: Vec<String> = cfg
+        .mcp_servers
+        .iter()
+        .filter(|(_, s)| s.url.is_none())
+        .map(|(name, _)| name.clone())
+        .collect();
     if mock {
         depends.push("mock-llm".into());
     }
@@ -307,12 +325,13 @@ fn build_compose(
     for (k, v) in &adapter_env {
         yaml.push_str(&format!("      {k}: {}\n", q(v)));
     }
-    yaml.push_str(&format!(
-        "    ports:\n      - \"{}:8080\"\n    depends_on:\n",
-        cfg.port
-    ));
-    for d in &depends {
-        yaml.push_str(&format!("      - {d}\n"));
+    yaml.push_str(&format!("    ports:\n      - \"{}:8080\"\n", cfg.port));
+    // Compose rejects an empty `depends_on:` (remote-only MCP + real LLM).
+    if !depends.is_empty() {
+        yaml.push_str("    depends_on:\n");
+        for d in &depends {
+            yaml.push_str(&format!("      - {d}\n"));
+        }
     }
     yaml.push_str("\nvolumes:\n  dynamodb-data:\n");
     Ok(yaml)

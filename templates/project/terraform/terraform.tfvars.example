@@ -35,6 +35,17 @@ mcp_servers = {
   # }
 }
 
+# Vendor-hosted MCP servers (nothing deployed; the adapter dials the URL).
+# The bearer token lives in Secrets Manager and is referenced by ARN only.
+remote_mcp_servers = {
+  # neon = {
+  #   url             = "https://mcp.neon.tech/mcp?projectId=REPLACE&category=querying&roleName=REPLACE"
+  #   auth_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:neon-api-key-REPLACE"
+  # }
+}
+
+envelope_header_allowlist = null # e.g. ["content-type", "accept", "authorization", "idempotency-key"]
+
 logic_source     = "image" # or "s3" with logic_s3_uri
 logic_s3_uri     = null
 logic_s3_version = null

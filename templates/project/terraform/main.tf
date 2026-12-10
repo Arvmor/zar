@@ -10,11 +10,11 @@ terraform {
 
   backend "s3" {
     # Partial configuration: fill in bucket/key/region in backend.hcl.
-    bucket         = "REPLACE-tfstate-bucket"
-    key            = "agent-backend/terraform.tfstate"
-    region         = "us-east-1"
-    encrypt        = true
-    use_lockfile   = true # native S3 locking, no DynamoDB lock table
+    bucket       = "REPLACE-tfstate-bucket"
+    key          = "agent-backend/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true # native S3 locking, no DynamoDB lock table
   }
 
   required_providers {
@@ -54,10 +54,10 @@ module "agent_backend" {
   }
 
   llm = {
-    model               = var.llm_model
-    fallback_model      = var.llm_fallback_model
-    base_url            = var.llm_base_url
-    api_key_secret_arn  = var.llm_api_key_secret_arn
+    model              = var.llm_model
+    fallback_model     = var.llm_fallback_model
+    base_url           = var.llm_base_url
+    api_key_secret_arn = var.llm_api_key_secret_arn
     prices = {
       in     = var.llm_price_in_per_mtok
       out    = var.llm_price_out_per_mtok
@@ -70,7 +70,12 @@ module "agent_backend" {
     model = var.jev_mode == "model" ? var.jev_model : null
   }
 
-  mcp_servers = var.mcp_servers
+  mcp_servers        = var.mcp_servers
+  remote_mcp_servers = var.remote_mcp_servers
+
+  headers = {
+    envelope_allowlist = var.envelope_header_allowlist
+  }
 
   logic = {
     source     = var.logic_source
@@ -122,8 +127,8 @@ module "agent_backend" {
     memory = var.task_memory
   }
 
-  deletion_protection   = var.deletion_protection
-  tags                  = var.tags
+  deletion_protection = var.deletion_protection
+  tags                = var.tags
 }
 
 output "url" {

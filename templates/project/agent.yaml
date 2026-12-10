@@ -33,7 +33,13 @@ llm:
     cached: 0.3
 
 # MCP servers the agent may call. `build` is a local Cargo/image context;
-# `image` is a published image. Exactly one per server.
+# `image` is a published image; `url` is a remote server (nothing runs
+# locally; `port`/`env` don't apply). Exactly one per server. `auth_env` names
+# an environment variable holding a bearer token for the server.
+#
+#   neon:
+#     url: https://mcp.neon.tech/mcp?projectId=...&category=querying&roleName=...
+#     auth_env: NEON_API_KEY
 mcp_servers:
   # The server NAME is the tool prefix the agent sees (`items__put_item`),
   # and the demo mock scripts key off it — keep it `items` unless you also
@@ -48,3 +54,8 @@ mcp_servers:
       # rmcp rejects non-loopback Host headers by default; the adapter reaches
       # this server as `items:9001` on the compose network.
       MCP_ALLOWED_HOSTS: items,localhost,127.0.0.1
+
+# Extra adapter variables from docs/CONFIG.md (optional), e.g. to let the
+# `authorization` header into the envelope:
+# adapter_env:
+#   ENVELOPE_HEADER_ALLOWLIST: content-type,accept,user-agent,idempotency-key,authorization

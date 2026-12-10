@@ -124,6 +124,9 @@ pub struct Config {
     pub headers: HeaderConfig,
     /// `MCP_SERVERS`: ordered `name=url` pairs (Phase 3 consumes these).
     pub mcp_servers: Vec<(String, String)>,
+    /// `MCP_AUTH_<NAME>`: server name → bearer token, for remote MCP servers
+    /// that need an `Authorization` header (e.g. a hosted database MCP).
+    pub mcp_auth: BTreeMap<String, String>,
 }
 
 /// Default header allowlists, per PLAN.md §Contracts.
@@ -139,6 +142,8 @@ pub const DEFAULT_RESPONSE_HEADER_ALLOWLIST: &[&str] = &[
 pub const DEFAULT_ENVELOPE_HEADER_ALLOWLIST: &[&str] =
     &["content-type", "accept", "user-agent", "idempotency-key"];
 pub const DEFAULT_LOG_REDACT_HEADERS: &[&str] = &["authorization", "cookie"];
+/// Env-var prefix for per-server MCP bearer tokens (`MCP_AUTH_NEON`).
+pub const MCP_AUTH_PREFIX: &str = "MCP_AUTH_";
 
 impl Config {
     /// Load from the process environment; every problem comes back as one
@@ -367,6 +372,27 @@ impl Config {
             }
         };
 
+        // MCP_AUTH_<NAME>: optional bearer token per server. A token for a
+        // name that is not in MCP_SERVERS is a typo, not something to ignore.
+        let mut mcp_auth = BTreeMap::new();
+        for (key, token) in vars {
+            let Some(suffix) = key.strip_prefix(MCP_AUTH_PREFIX) else {
+                continue;
+            };
+            let token = token.trim();
+            if token.is_empty() {
+                continue;
+            }
+            let name = suffix.to_ascii_lowercase();
+            if mcp_servers.iter().any(|(n, _)| *n == name) {
+                mcp_auth.insert(name, token.to_string());
+            } else {
+                problems.borrow_mut().push(format!(
+                    "{key} is set but MCP_SERVERS has no server {name:?}"
+                ));
+            }
+        }
+
         let problems = problems.into_inner();
         if problems.is_empty() {
             Ok(Config {
@@ -378,6 +404,7 @@ impl Config {
                 idempotency,
                 headers,
                 mcp_servers,
+                mcp_auth,
             })
         } else {
             Err(problems)
@@ -473,6 +500,36 @@ mod tests {
                 .any(|e| e.contains("MAX_STEPS must be a positive integer"))
         );
         assert!(errs.iter().any(|e| e.contains("MCP_SERVERS name")));
+    }
+
+    #[test]
+    fn mcp_auth_tokens_attach_to_named_servers() {
+        let mut vars = base_vars();
+        vars.insert(
+            "MCP_SERVERS".into(),
+            "neon=https://mcp.neon.tech/mcp?category=querying,items=http://localhost:9001/mcp"
+                .into(),
+        );
+        vars.insert("MCP_AUTH_NEON".into(), " napi_secret ".into());
+        let cfg = Config::from_map(&vars).unwrap();
+        assert_eq!(
+            cfg.mcp_servers[0],
+            (
+                "neon".to_string(),
+                "https://mcp.neon.tech/mcp?category=querying".to_string()
+            )
+        );
+        assert_eq!(
+            cfg.mcp_auth.get("neon").map(String::as_str),
+            Some("napi_secret")
+        );
+        assert!(!cfg.mcp_auth.contains_key("items"));
+
+        vars.insert("MCP_AUTH_NEOM".into(), "typo".into());
+        let errs = Config::from_map(&vars).unwrap_err();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("MCP_AUTH_NEOM"));
+        assert!(!errs[0].contains("typo"), "token value must not be echoed");
     }
 
     #[test]

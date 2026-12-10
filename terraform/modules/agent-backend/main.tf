@@ -50,7 +50,7 @@ module "security" {
   waf_enabled         = var.alb.waf_enabled
   rate_limit_per_5min = var.alb.rate_limit_per_5min
   network_firewall    = var.security.network_firewall
-  egress_domains      = distinct(concat(var.security.egress_domains, [local.llm_host]))
+  egress_domains      = distinct(concat(var.security.egress_domains, [local.llm_host], local.remote_mcp_hosts))
   guardduty           = var.security.guardduty
   tags                = local.name_tags
 }

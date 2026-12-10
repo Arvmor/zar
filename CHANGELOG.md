@@ -44,6 +44,20 @@ First release. The framework is consumed three ways:
   `readonly_root_filesystem`, `drop_capabilities`, `guardduty` — all
   optional with secure defaults; existing adopter configs are unaffected.
 
+### Remote MCP servers (additive)
+
+- `MCP_AUTH_<NAME>` env var: a bearer token sent as `Authorization: Bearer`
+  to that MCP server, so vendor-hosted servers (e.g. Neon's remote MCP) can
+  be used directly in `MCP_SERVERS`.
+- `agent.yaml`: `mcp_servers.<name>.url` (remote server, nothing run
+  locally), `mcp_servers.<name>.auth_env` (env var holding its token; compose
+  interpolates it, never written to disk), and `adapter_env` (extra adapter
+  config vars). `port` is now optional for `url` servers.
+- Terraform: `remote_mcp_servers` (`url` + `auth_secret_arn` from Secrets
+  Manager; the host joins the egress allowlist) and `headers`
+  (`envelope_allowlist` / `response_allowlist`). Both are optional; existing
+  configs are unaffected.
+
 ### Known deviations from PLAN.md (additive, flagged)
 
 - Additive error codes beyond the contract table: `idempotency_key_required`

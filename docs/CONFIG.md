@@ -78,7 +78,8 @@ Fail mode is fixed in v1: closed (503 `jev_unavailable`).
 
 | Var | Default | Meaning |
 | --- | --- | --- |
-| `MCP_SERVERS` | — | Comma-separated `name=url` pairs; names match `^[a-z][a-z0-9_]{0,30}$` (Phase 3 connects them). |
+| `MCP_SERVERS` | — | Comma-separated `name=url` pairs; names match `^[a-z][a-z0-9_]{0,30}$` (Phase 3 connects them). URLs may be remote (`https://…`); a URL may not contain `,`. |
+| `MCP_AUTH_<NAME>` | — | Bearer token for server `<name>` (upper-cased, e.g. `MCP_AUTH_NEON`), sent as `Authorization: Bearer …` on every MCP request. A token whose name matches no `MCP_SERVERS` entry is a startup error. Inject from a secret store; never commit it. |
 
 ## Server
 

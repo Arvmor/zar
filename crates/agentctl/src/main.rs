@@ -201,14 +201,20 @@ async fn cmd_validate(config: &Path, mcp: bool) -> Result<u8> {
                     let servers: Vec<(String, String)> = cfg
                         .mcp_servers
                         .iter()
-                        .map(|(name, s)| (name.clone(), format!("http://localhost:{}/mcp", s.port)))
+                        .map(|(name, s)| (name.clone(), s.host_url()))
                         .collect();
-                    match framework::mcpmgr::Manager::connect_all(
-                        &servers,
-                        std::time::Duration::from_secs(60),
-                    )
-                    .await
-                    {
+                    let connected = match cfg.mcp_auth_tokens() {
+                        Ok(auth) => {
+                            framework::mcpmgr::Manager::connect_all(
+                                &servers,
+                                &auth,
+                                std::time::Duration::from_secs(60),
+                            )
+                            .await
+                        }
+                        Err(e) => Err(format!("{e:#}")),
+                    };
+                    match connected {
                         Ok(manager) => {
                             let tools = manager.tools();
                             println!("  PASS  MCP tools listed: {}", tools.len());
