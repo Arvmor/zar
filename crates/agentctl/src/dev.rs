@@ -48,8 +48,13 @@ pub async fn run(cfg: &AgentConfig, cfg_dir: &Path, force_mock: bool) -> Result<
     } else {
         None
     };
-    let compose =
-        build_compose(cfg, cfg_dir, mock, mock_scripts.as_deref(), framework_root.as_deref())?;
+    let compose = build_compose(
+        cfg,
+        cfg_dir,
+        mock,
+        mock_scripts.as_deref(),
+        framework_root.as_deref(),
+    )?;
     std::fs::write(out.join("docker-compose.yml"), compose)?;
 
     eprintln!("▸ docker compose up (first build can take a few minutes)…");
@@ -293,7 +298,9 @@ fn build_compose(
         // Published base: the generated Dockerfile (FROM base + COPY LOGIC.md)
         // in .agentctl/, which is also the build context.
         None => {
-            yaml.push_str("  adapter:\n    build:\n      context: .\n      dockerfile: Dockerfile\n");
+            yaml.push_str(
+                "  adapter:\n    build:\n      context: .\n      dockerfile: Dockerfile\n",
+            );
         }
     }
     yaml.push_str("    environment:\n");

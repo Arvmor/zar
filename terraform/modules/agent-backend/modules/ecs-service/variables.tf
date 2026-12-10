@@ -150,6 +150,24 @@ variable "deployment_strategy" {
 }
 
 
+variable "run_as_user" {
+  description = "Container `user` (PLAN Phase 8 hardening). Null = image default; the framework images are distroless nonroot."
+  type        = string
+  default     = "65532:65532"
+}
+
+variable "readonly_root_filesystem" {
+  description = "Mount the container rootfs read-only (PLAN Phase 8). Opt-out costs: any container that writes to its own filesystem breaks — use a tmpfs volume instead."
+  type        = bool
+  default     = true
+}
+
+variable "drop_capabilities" {
+  description = "Drop all Linux capabilities (PLAN Phase 8). Fargate already restricts these; the explicit drop matters for EC2 launch and future-proofing."
+  type        = bool
+  default     = true
+}
+
 variable "tags" {
   description = "Tags for every resource."
   type        = map(string)

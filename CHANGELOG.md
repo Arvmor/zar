@@ -30,6 +30,20 @@ First release. The framework is consumed three ways:
 - `templates/project/`: the copy-and-fill-in project template with OIDC
   deploy workflow and Renovate config.
 
+### Phase 8 hardening (on by default)
+
+- Task definitions: non-root user (`security.run_as_user` = `65532:65532`),
+  read-only root filesystem, all capabilities dropped, `privileged = false`.
+  Weakening any of these is an explicit adopter choice (costs documented in
+  `docs/SECURITY.md`).
+- Base images pinned by digest (`gcr.io/distroless/static-debian12@sha256:
+  afa5c872…`); Renovate keeps the pin current.
+- Optional GuardDuty detector with ECS Fargate runtime monitoring
+  (`security.guardduty`, opt-in: a detector is account-level).
+- Additive `security` variable keys: `run_as_user`,
+  `readonly_root_filesystem`, `drop_capabilities`, `guardduty` — all
+  optional with secure defaults; existing adopter configs are unaffected.
+
 ### Known deviations from PLAN.md (additive, flagged)
 
 - Additive error codes beyond the contract table: `idempotency_key_required`

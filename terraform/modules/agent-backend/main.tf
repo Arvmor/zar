@@ -51,6 +51,7 @@ module "security" {
   rate_limit_per_5min = var.alb.rate_limit_per_5min
   network_firewall    = var.security.network_firewall
   egress_domains      = distinct(concat(var.security.egress_domains, [local.llm_host]))
+  guardduty           = var.security.guardduty
   tags                = local.name_tags
 }
 
@@ -152,6 +153,10 @@ module "ecs_service" {
   log_retention_days  = var.observability.log_retention_days
   deployment_strategy = var.deployment.strategy
 
+  run_as_user              = var.security.run_as_user
+  readonly_root_filesystem = var.security.readonly_root_filesystem
+  drop_capabilities        = var.security.drop_capabilities
+
   desired_count    = var.scaling.min
   min_count        = var.scaling.min
   max_count        = var.scaling.max
@@ -190,6 +195,12 @@ module "mcp_service" {
   policy_documents = each.value.iam_policy_json != null ? [each.value.iam_policy_json] : []
 
   log_retention_days = var.observability.log_retention_days
+
+  # Same hardening as the adapter task — especially for untrusted MCP servers
+  # (PLAN Phase 8: least privilege via service placement + hardened task def).
+  run_as_user              = var.security.run_as_user
+  readonly_root_filesystem = var.security.readonly_root_filesystem
+  drop_capabilities        = var.security.drop_capabilities
 
   service_registry_arn = aws_service_discovery_service.mcp[each.key].arn
 

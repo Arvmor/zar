@@ -24,6 +24,8 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
+| [aws_guardduty_detector.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/guardduty_detector) | resource |
+| [aws_guardduty_detector_feature.ecs_fargate](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/guardduty_detector_feature) | resource |
 | [aws_networkfirewall_firewall.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/networkfirewall_firewall) | resource |
 | [aws_networkfirewall_firewall_policy.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/networkfirewall_firewall_policy) | resource |
 | [aws_networkfirewall_rule_group.egress](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/networkfirewall_rule_group) | resource |
@@ -37,6 +39,7 @@ No modules.
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_egress_domains"></a> [egress\_domains](#input\_egress\_domains) | Domains the tasks may reach when the firewall is on (the LLM host is always included by the root module). | `list(string)` | `[]` | no |
+| <a name="input_guardduty"></a> [guardduty](#input\_guardduty) | Create the account/region GuardDuty detector (ECS Fargate runtime monitoring source). Opt-IN: a detector is account-level, so stacks that land in an account GuardDuty is already enabled in must leave this false (or import the existing detector). | `bool` | `false` | no |
 | <a name="input_name"></a> [name](#input\_name) | Resource name prefix. | `string` | n/a | yes |
 | <a name="input_network_firewall"></a> [network\_firewall](#input\_network\_firewall) | Opt-in egress allowlist (Network Firewall; costs extra). | `bool` | `false` | no |
 | <a name="input_rate_limit_per_5min"></a> [rate\_limit\_per\_5min](#input\_rate\_limit\_per\_5min) | WAF rate limit for the ALB web ACL. | `number` | `2000` | no |

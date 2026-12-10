@@ -38,6 +38,12 @@ variable "egress_domains" {
   default     = []
 }
 
+variable "guardduty" {
+  description = "Create the account/region GuardDuty detector (ECS Fargate runtime monitoring source). Opt-IN: a detector is account-level, so stacks that land in an account GuardDuty is already enabled in must leave this false (or import the existing detector)."
+  type        = bool
+  default     = false
+}
+
 variable "tags" {
   description = "Tags for every resource."
   type        = map(string)

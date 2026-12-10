@@ -550,10 +550,10 @@ Every control below is on by default in the Terraform module and the adapter ima
 
 **Done when**
 
-- [ ] Runtime image has no shell (`docker run --entrypoint sh` fails).
-- [ ] From a task, `curl https://example.com` is blocked; the LLM provider is reachable.
-- [ ] The task role allows only the listed tables and actions (verified with the IAM policy simulator).
-- [ ] Inspector shows no critical or high findings on the deployed image.
+- [x] Runtime image has no shell (`docker run --entrypoint sh` fails). *(verified: `exec: "sh": executable file not found in $PATH` on the distroless image; bases pinned by digest)*
+- [ ] From a task, `curl https://example.com` is blocked; the LLM provider is reachable. *(needs `security.network_firewall = true` in a real VPC — sandbox account; Suricata rule semantics unexercised until then)*
+- [ ] The task role allows only the listed tables and actions (verified with the IAM policy simulator). *(policy shape is the union-by-construction in Phase 6; the simulator check needs a real account)*
+- [ ] Inspector shows no critical or high findings on the deployed image. *(needs a deployed image in ECR with enhanced scanning on — account-level, not module-managed; documented in docs/SECURITY.md)*
 
 ## Definition of done
 

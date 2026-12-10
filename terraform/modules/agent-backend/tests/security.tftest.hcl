@@ -96,3 +96,20 @@ run "firewall_on_plans" {
     error_message = "Network-Firewall-on configuration must plan"
   }
 }
+
+run "guardduty_on_plans" {
+  command = plan
+
+  variables {
+    security = {
+      guardduty                = true
+      readonly_root_filesystem = true
+      drop_capabilities        = true
+    }
+  }
+
+  assert {
+    condition     = output.service_name == "probe-adapter"
+    error_message = "GuardDuty-on configuration must plan"
+  }
+}

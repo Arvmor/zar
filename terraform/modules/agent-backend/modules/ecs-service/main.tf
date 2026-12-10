@@ -150,8 +150,21 @@ resource "aws_ecs_task_definition" "this" {
     cpu_architecture        = "X86_64"
   }
 
+  # Phase 8 hardening is applied to every container (primary + sidecars):
+  # non-root user, read-only rootfs, all capabilities dropped, no privilege
+  # escalation, privileged explicitly false. Secrets arrive only via the
+  # task definition's `secrets` block (valueFrom → Secrets Manager), never
+  # as plain env values.
   container_definitions = jsonencode([
     for c in local.container_definitions : merge(c, {
+      user                   = var.run_as_user
+      readonlyRootFilesystem = var.readonly_root_filesystem
+      privileged             = false
+      linuxParameters = {
+        capabilities = {
+          drop = var.drop_capabilities ? ["ALL"] : []
+        }
+      }
       logConfiguration = {
         logDriver = "awslogs"
         options = {

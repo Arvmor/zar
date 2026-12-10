@@ -312,12 +312,26 @@ variable "scaling" {
 }
 
 variable "security" {
-  description = "`network_firewall` = opt-in egress allowlist (costs extra); `egress_domains` always gets the LLM host appended."
+  description = "`network_firewall` = opt-in egress allowlist (costs extra); `egress_domains` always gets the LLM host appended. Task-hardening keys (Phase 8) are on by default; weakening them is an explicit adopter choice."
   type = object({
     network_firewall = optional(bool, false)
     egress_domains   = optional(list(string), [])
+    # Phase 8 task-definition hardening (additive keys, secure defaults):
+    run_as_user              = optional(string, "65532:65532")
+    readonly_root_filesystem = optional(bool, true)
+    drop_capabilities        = optional(bool, true)
+    # GuardDuty detector is account-level; opt-in so stacks never clash with
+    # an existing detector in the adopter's account.
+    guardduty = optional(bool, false)
   })
   default = {}
+
+  validation {
+    # Ternary, not `==null ||`: Terraform's boolean operators do not
+    # short-circuit, so a null run_as_user would raise inside length().
+    condition     = var.security.run_as_user == null ? true : length(trimspace(var.security.run_as_user)) > 0
+    error_message = "security.run_as_user must be null or a non-empty string."
+  }
 }
 
 variable "observability" {

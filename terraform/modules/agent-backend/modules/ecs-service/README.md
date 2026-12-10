@@ -54,6 +54,7 @@ No modules.
 | <a name="input_deployment_strategy"></a> [deployment\_strategy](#input\_deployment\_strategy) | "blue\_green" (CodeDeploy) or "rolling". | `string` | `"blue_green"` | no |
 | <a name="input_deregistration_delay"></a> [deregistration\_delay](#input\_deregistration\_delay) | Target deregistration delay (seconds). | `number` | `300` | no |
 | <a name="input_desired_count"></a> [desired\_count](#input\_desired\_count) | Initial desired task count. | `number` | `2` | no |
+| <a name="input_drop_capabilities"></a> [drop\_capabilities](#input\_drop\_capabilities) | Drop all Linux capabilities (PLAN Phase 8). Fargate already restricts these; the explicit drop matters for EC2 launch and future-proofing. | `bool` | `true` | no |
 | <a name="input_environment"></a> [environment](#input\_environment) | Primary container environment variables. | `map(string)` | `{}` | no |
 | <a name="input_in_flight_target"></a> [in\_flight\_target](#input\_in\_flight\_target) | Target `in_flight` value for step-scaling (null = no scaling on MCP services). | `number` | `null` | no |
 | <a name="input_listener_arn"></a> [listener\_arn](#input\_listener\_arn) | HTTPS listener ARN for blue/green traffic shifting (null = no shifting). | `string` | `null` | no |
@@ -67,6 +68,8 @@ No modules.
 | <a name="input_primary_image"></a> [primary\_image](#input\_primary\_image) | Primary container image (adapter, or the MCP server for service placement). | `string` | n/a | yes |
 | <a name="input_primary_memory"></a> [primary\_memory](#input\_primary\_memory) | Task-level memory (MiB, soft; Fargate derives hard limits). | `number` | `1024` | no |
 | <a name="input_primary_port"></a> [primary\_port](#input\_primary\_port) | Primary container port. | `number` | n/a | yes |
+| <a name="input_readonly_root_filesystem"></a> [readonly\_root\_filesystem](#input\_readonly\_root\_filesystem) | Mount the container rootfs read-only (PLAN Phase 8). Opt-out costs: any container that writes to its own filesystem breaks — use a tmpfs volume instead. | `bool` | `true` | no |
+| <a name="input_run_as_user"></a> [run\_as\_user](#input\_run\_as\_user) | Container `user` (PLAN Phase 8 hardening). Null = image default; the framework images are distroless nonroot. | `string` | `"65532:65532"` | no |
 | <a name="input_secrets"></a> [secrets](#input\_secrets) | Primary container secrets: name → Secrets Manager ARN. | `map(string)` | `{}` | no |
 | <a name="input_security_group_ids"></a> [security\_group\_ids](#input\_security\_group\_ids) | Task security groups. | `list(string)` | n/a | yes |
 | <a name="input_service_name"></a> [service\_name](#input\_service\_name) | ECS service name (also the log group / discovery name). | `string` | n/a | yes |

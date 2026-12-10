@@ -230,3 +230,30 @@ resource "aws_networkfirewall_firewall" "this" {
 # the firewall's route tables once (console: VPC → Network Firewall → route
 # table associations; or CLI against the endpoint ids the firewall creates in
 # the private subnets). Tracked for the module's next minor version.
+
+# ---------------------------------------------------------------------------
+# GuardDuty (opt-in; PLAN Phase 8 detection)
+# ---------------------------------------------------------------------------
+# A detector is account+region level: creating one where GuardDuty is already
+# enabled fails, so this is opt-in via security.guardduty. When on, the ECS
+# Fargate runtime-monitoring feature is enabled for the detector (the source
+# of task-level findings: malicious host, privilege escalation, container
+# escape, Trojan, etc.).
+
+resource "aws_guardduty_detector" "this" {
+  count = var.guardduty ? 1 : 0
+
+  enable = true
+
+  tags = var.tags
+}
+
+resource "aws_guardduty_detector_feature" "ecs_fargate" {
+  count = var.guardduty ? 1 : 0
+
+  detector_id = aws_guardduty_detector.this[0].id
+  # Provider 6.x names the ECS Fargate runtime-monitoring feature
+  # "RUNTIME_MONITORING" (the AWS console calls it ECS runtime monitoring).
+  name   = "RUNTIME_MONITORING"
+  status = "ENABLED"
+}

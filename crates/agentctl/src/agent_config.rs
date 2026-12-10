@@ -174,13 +174,7 @@ impl AgentConfig {
     pub fn mcp_servers_env(&self) -> String {
         self.mcp_servers
             .iter()
-            .map(|(name, s)| {
-                format!(
-                    "{}=http://{name}:{}/mcp",
-                    sanitize_mcp_name(name),
-                    s.port
-                )
-            })
+            .map(|(name, s)| format!("{}=http://{name}:{}/mcp", sanitize_mcp_name(name), s.port))
             .collect::<Vec<_>>()
             .join(",")
     }
