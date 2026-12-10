@@ -30,6 +30,8 @@ tokio-util = { workspace = true }
 aws-config = { workspace = true }
 aws-sdk-dynamodb = { workspace = true }
 aws-smithy-types = { workspace = true }
+serde_norway.workspace = true
+jsonschema = { version = "0.65.0", default-features = false, features = ["resolve-file"] }
 
 [dev-dependencies]
 tokio = { workspace = true }

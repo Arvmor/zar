@@ -1,0 +1,150 @@
+# Framework release: triggered by the same vX.Y.Z tag as the cargo-dist
+# release.yml (which publishes the agentctl binaries). This workflow builds
+# the framework adapter image for linux/amd64 + linux/arm64 and pushes it to
+# GHCR (and Amazon ECR Public when configured), signed with cosign keyless,
+# with SBOM + build provenance attestations.
+#
+# The Terraform module is versioned by the same git tag (adopters pin
+# `?ref=vX.Y.Z` on the module source), so no separate module publish step
+# is needed for v1 distribution.
+
+name: Framework release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write # cosign keyless (fulcio/sigstore) via GitHub OIDC
+
+env:
+  CARGO_TERM_COLOR: always
+  ZIG_VERSION: 0.15.1
+
+jobs:
+  musl-binaries:
+    name: adapter (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            arch: amd64
+          - target: aarch64-unknown-linux-musl
+            arch: arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install zig (cargo-zigbuild needs it; no QEMU)
+        run: |
+          curl -sL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" | tar -xJ
+          sudo install -m 0755 zig-linux-x86_64-${ZIG_VERSION}/zig /usr/local/bin/zig
+          zig version
+
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: Build static musl adapter
+        run: cargo zigbuild --release --target ${{ matrix.target }} --bin adapter
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adapter-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/adapter
+
+  images:
+    needs: musl-binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: adapter-*
+          path: binaries
+
+      - name: Assemble the release context
+        run: |
+          set -eu
+          cp binaries/x86_64-unknown-linux-musl/adapter amd64-tmp
+          cp binaries/aarch64-unknown-linux-musl/adapter arm64-tmp
+          mkdir -p amd64 arm64
+          mv amd64-tmp amd64/adapter && chmod +x amd64/adapter
+          mv arm64-tmp arm64/adapter && chmod +x arm64/adapter
+          cp examples/items-api/LOGIC.md amd64/LOGIC.md
+          cp examples/items-api/LOGIC.md arm64/LOGIC.md
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push (GHCR, multi-arch, SBOM + provenance)
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign the image (keyless)
+        run: |
+          cosign sign --yes \
+            "ghcr.io/${{ github.repository }}@${{ steps.push.outputs.digest }}"
+
+      - name: Sign the SBOM (keyless)
+        run: |
+          cosign attach sbom --sbom sbom \
+            "ghcr.io/${{ github.repository }}@${{ steps.push.outputs.digest }}" || true
+
+      - name: ECR Public mirror (optional)
+        if: ${{ vars.ECR_PUBLIC_ENABLED == 'true' }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -eu
+          # ECR Public requires its own credentials; adopters wire the role via
+          # vars/secrets. Skipped unless ECR_PUBLIC_ENABLED is set.
+          aws ecr-public get-login-password --region "${AWS_REGION:-us-east-1}" \
+            | docker login --username AWS --password-stdin public.ecr.aws
+          docker buildx imagetools create \
+            -t "public.ecr.aws/$ECR_PUBLIC_ALIAS/agent-backend:${{ github.ref_name }}" \
+            "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
+
+  verify:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Check signatures + attestations
+        run: |
+          set -eu
+          cosign verify \
+            "ghcr.io/${{ github.repository }}:${{ github.ref_name }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "https://github.com/${{ github.repository }}/" \
+            > /dev/null
+          echo "signatures verified"

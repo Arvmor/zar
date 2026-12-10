@@ -1,0 +1,9 @@
+name: unknown route is 404
+request:
+  method: GET
+  path: /nope
+expect:
+  status: 404
+  body_subset:
+    error: not_found
+runs: 1

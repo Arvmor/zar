@@ -8,6 +8,7 @@
 pub mod agent;
 pub mod config;
 pub mod envelope;
+pub mod eval;
 pub mod httperr;
 pub mod idempotency;
 pub mod ingress;

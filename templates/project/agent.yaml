@@ -1,0 +1,50 @@
+# agent.yaml — the adopter's local dev stack description, read by
+# `agentctl dev`. This file is yours: point it at your LOGIC.md, your MCP
+# server images (or build contexts) and your LLM.
+name: items-api
+
+# Port the adapter listens on locally.
+port: 8080
+
+image:
+  # The framework base image; `agentctl dev` builds your image FROM it with
+  # your LOGIC.md copied in (same contract as templates/project/Dockerfile).
+  base: ghcr.io/YOUR_ORG/agent-backend:v0.1.0
+
+# Your behavior source (relative to this file's directory).
+logic: ./LOGIC.md
+
+# DynamoDB Local for write-shaped MCP servers (set false if your servers use
+# something else, e.g. SQLite in a volume).
+dynamodb: true
+
+llm:
+  # true: run dev/mock-llm (scripted, no API key, deterministic evals).
+  # false: hit the real provider below — needs the key in your environment.
+  mock: true
+  base_url: https://openrouter.ai/api/v1
+  model: anthropic/claude-opus-5.5
+  # Environment variable holding the API key (never in this file).
+  api_key_env: OPENROUTER_API_KEY
+  # USD per million tokens, for cost telemetry (optional).
+  prices:
+    in: 3.0
+    out: 15.0
+    cached: 0.3
+
+# MCP servers the agent may call. `build` is a local Cargo/image context;
+# `image` is a published image. Exactly one per server.
+mcp_servers:
+  # The server NAME is the tool prefix the agent sees (`items__put_item`),
+  # and the demo mock scripts key off it — keep it `items` unless you also
+  # replace dev/mock-llm/scripts.yaml.
+  items:
+    # Inside the framework repo this builds from source; once the sample is
+    # published, switch to `image:` and delete `build:`.
+    build: ../../examples/mcp-servers/sample-items
+    port: 9001
+    env:
+      TABLE_NAME: items
+      # rmcp rejects non-loopback Host headers by default; the adapter reaches
+      # this server as `items:9001` on the compose network.
+      MCP_ALLOWED_HOSTS: items,localhost,127.0.0.1

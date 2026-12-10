@@ -11,3 +11,4 @@ node_modules/
 .terraform.lock.hcl
 terraform/**/*.tfstate*
 tf-schema.json
+.smoke/

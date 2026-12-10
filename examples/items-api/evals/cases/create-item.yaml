@@ -1,0 +1,14 @@
+name: create item
+request:
+  method: POST
+  path: /items
+  headers:
+    idempotency-key: eval-create-001
+  body:
+    name: lamp
+expect:
+  status: 201
+  body_subset:
+    name: lamp
+  body_schema: ../schemas/item.json
+runs: 3

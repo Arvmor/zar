@@ -1,0 +1,45 @@
+# Changelog
+
+The framework's user-facing changes. Contracts fixed by PLAN.md §Contracts
+(envelope, `respond`, JEV verdict, error table, env vars) never change
+silently: a breaking change to config, contracts or module variables gets an
+entry here and a major-version bump.
+
+## [0.1.0] — unreleased
+
+First release. The framework is consumed three ways:
+
+- **Terraform module** `terraform/modules/agent-backend`, pinned by git tag
+  (`?ref=v0.1.0` in the module source).
+- **Adapter image** `ghcr.io/<org>/agent-backend:v0.1.0` (linux/amd64 +
+  arm64, cosign-signed, SBOM attached). Adopters build `FROM` it and `COPY`
+  their `LOGIC.md` (see `templates/project/Dockerfile`).
+- **`agentctl`** binaries (Linux/macOS/Windows) via the cargo-dist release:
+  `init`, `dev`, `eval`, `validate`.
+
+### What v0.1.0 gives an adopter
+
+- One module call deploys a complete backend: network (or existing VPC), ALB
+  + WAF, ECS Fargate (blue/green via CodeDeploy or rolling), idempotency
+  table, observability (JSON logs, EMF metrics, alarms), optional Network
+  Firewall egress allowlist.
+- The agent runtime: envelope ingress, LLM client (any OpenAI-compatible
+  endpoint; OpenRouter by default), MCP tool routing (sidecar or
+  service-placed servers), JEV input gate (stub or model), write
+  idempotency, budgets, structured run logs, cost telemetry.
+- `templates/project/`: the copy-and-fill-in project template with OIDC
+  deploy workflow and Renovate config.
+
+### Known deviations from PLAN.md (additive, flagged)
+
+- Additive error codes beyond the contract table: `idempotency_key_required`
+  (400), `idempotency_unavailable` (503).
+- `LLM_TOOL_CHOICE` env var controls forced tool calling (contract lists
+  `tool_choice: "required"` in the loop; the env var defaults to required).
+- EMF metrics namespace `AgentBackend` + `OutcomeClass` dimension (alarm
+  ergonomics; additive to the metric set).
+- AWS Network Firewall route-table association is adopter-managed when
+  `security.network_firewall = true` (provider 6.75 exposes no
+  `endpoint_ids` on the firewall resource).
+
+[0.1.0]: https://github.com/YOUR_ORG/agent-backend/releases/tag/v0.1.0

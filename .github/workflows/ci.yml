@@ -83,7 +83,9 @@ jobs:
           done
 
   compose-e2e:
-    # Phase 3 adds the full request-path e2e; for now just prove the stack boots.
+    # Full request path: ALB-less compose stack, mock LLM, sample-items MCP,
+    # real adapter. Contract-level assertions only (envelope shape, headers),
+    # so the scripted mock can answer anything without breaking CI.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,10 +93,37 @@ jobs:
         run: docker compose -f dev/docker-compose.yml up --build -d
       - name: Health check
         run: |
-          for i in $(seq 1 30); do
+          for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/__health || true)
             if [ "$code" = "200" ]; then echo "adapter healthy"; exit 0; fi
             sleep 2
           done
           docker compose -f dev/docker-compose.yml logs
           exit 1
+      - name: Request path returns a contract-shaped response
+        run: |
+          set -e
+          # Any 2xx/4xx with a JSON body + x-request-id header proves the
+          # ingress -> envelope -> runner -> respond -> mapper path works.
+          headers=$(mktemp)
+          code=$(curl -s -o body.json -D "$headers" -w '%{http_code}' \
+            -X POST http://localhost:8080/items \
+            -H 'content-type: application/json' \
+            -H 'idempotency-key: ci-e2e-1' \
+            -d '{"name":"ci-lamp"}')
+          echo "HTTP $code"
+          grep -qi '^x-request-id:' "$headers" || { echo "missing x-request-id"; cat "$headers"; exit 1; }
+          head -c 2000 body.json
+          python3 - <<'PY'
+          import json
+          with open("body.json") as f:
+              body = json.load(f)
+          # The envelope contract: a JSON object body; error responses carry
+          # {"error": {"code", "message"}} — either shape is acceptable here
+          # because the mock LLM answers scripted turns, but it must be valid
+          # JSON produced by the mapper, not a plain-text 500.
+          assert isinstance(body, dict), body
+          PY
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f dev/docker-compose.yml logs

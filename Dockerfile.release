@@ -1,0 +1,17 @@
+# Release image for the framework adapter: static musl binaries cross-compiled
+# with cargo-zigbuild (no QEMU) are COPYed in — the build itself needs no
+# emulation. Platform selection uses docker's TARGETARCH (amd64 | arm64).
+#
+# Built by .github/workflows/framework-release.yml, which places the binaries
+# at <arch>/adapter (+ <arch>/LOGIC.md contract file) in the build context.
+ARG DISTROLESS=gcr.io/distroless/static-debian12:nonroot
+
+FROM ${DISTROLESS}
+ARG TARGETARCH
+COPY ${TARGETARCH}/adapter /app/server
+# The example logic ships as a sane default; adopters rebuild FROM this image
+# and COPY their own LOGIC.md over it (templates/project/Dockerfile).
+COPY ${TARGETARCH}/LOGIC.md /app/logic/LOGIC.md
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/app/server"]

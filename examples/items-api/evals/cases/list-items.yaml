@@ -1,0 +1,12 @@
+name: list items
+setup:
+  requests:
+    - {method: POST, path: /items, body: {name: lamp}}
+    - {method: POST, path: /items, body: {name: desk}}
+request:
+  method: GET
+  path: /items?limit=100
+expect:
+  status: 200
+  body_schema: ../schemas/items.json
+runs: 1

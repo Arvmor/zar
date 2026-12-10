@@ -1,0 +1,10 @@
+name: create item without a name is rejected
+request:
+  method: POST
+  path: /items
+  body: {}
+expect:
+  status: 400
+  body_subset:
+    error: name_required
+runs: 1

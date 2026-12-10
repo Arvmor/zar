@@ -45,6 +45,14 @@ idempotency table, log group, alarms, and your adapter + MCP sidecars. The
 staging, `main` applies prod (blue/green via CodeDeploy, auto-rollback on a
 forced alarm).
 
+## Eval cases
+
+`evals/cases/*.yaml` assert your LOGIC.md contract (status, body subset,
+JSON Schema). They exercise the agent's *judgement*, so run them against a
+real model (`agent.yaml`: `llm.mock: false`) — the mock LLM replays scripted
+demo turns and will fail contract cases by design. CI runs them on every PR
+(see `.github/workflows/deploy.yml`).
+
 ## Contract reminders
 
 - Requests are envelopes; the agent answers via the `respond` tool — your

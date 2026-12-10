@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 description = "Adopter CLI: init, dev, eval, validate"
 publish = false
+repository = "https://github.com/YOUR_ORG/agent-backend"
 
 [[bin]]
 name = "agentctl"
@@ -16,3 +17,11 @@ workspace = true
 [dependencies]
 clap = { workspace = true }
 anyhow = { workspace = true }
+framework = { path = "../framework", version = "0.1.0" }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_norway = { workspace = true }
+[package.metadata.dist]
+dist = true

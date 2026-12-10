@@ -514,10 +514,10 @@ runs: 3                              # repeat to catch nondeterminism
 
 **Done when**
 
-- [ ] Tagging `v0.1.0` publishes signed multi-arch images, `agentctl` binaries and a module tag.
-- [ ] `agentctl init` then `agentctl dev` runs a new project locally with one command each.
-- [ ] In the nightly job, a deliberately broken `LOGIC.md` fails staging evals and never reaches prod.
-- [ ] A forced alarm during bake rolls the service back to the previous image.
+- [ ] Tagging `v0.1.0` publishes signed multi-arch images, `agentctl` binaries and a module tag. *(workflows written: `.github/workflows/release.yml` (cargo-dist → agentctl binaries/installers), `framework-release.yml` (musl via cargo-zigbuild, multi-arch buildx → GHCR + optional ECR Public, cosign keyless, SBOM + provenance, verify job); no git remote configured yet, so the tag→publish path is unexercised — flagged for the user)*
+- [x] `agentctl init` then `agentctl dev` runs a new project locally with one command each. *(verified on Windows: init scaffolds 17 files, dev builds the stack from a framework checkout while the base image is still a placeholder, health 200, POST /items → 201 with the item stored through sample-items → DynamoDB Local, GET → 200, `dev --down` tears it down)*
+- [ ] In the nightly job, a deliberately broken `LOGIC.md` fails staging evals and never reaches prod. *(`.github/workflows/nightly.yml` skeleton written and guarded on `SANDBOX_DEPLOY_ROLE_ARN`; needs a sandbox account to run)*
+- [ ] A forced alarm during bake rolls the service back to the previous image. *(module blue/green + CodeDeploy alarm rollback built in Phase 6; needs a real deploy to force)*
 
 ## Phase 8: Security hardening and supply chain
 

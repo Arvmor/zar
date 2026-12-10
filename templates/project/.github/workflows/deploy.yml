@@ -1,3 +1,25 @@
+# Adopter project CI (template). Three gates, per PLAN.md §Phase 7:
+#
+#   1. PR:          `agentctl validate`, then `agentctl eval` against a local
+#                   stack with the real model. A broken LOGIC.md fails here and
+#                   never reaches staging.
+#   2. merge to main: build + push the adopter image tagged with the git SHA,
+#                   `terraform apply` in staging, `agentctl eval --url` the
+#                   staging backend.
+#   3. production:  manual approval (GitHub environment), `terraform apply`;
+#                   the module's blue/green deploy bakes and rolls back on
+#                   alarm.
+#
+# Weekly scheduled rebuild keeps the base image tag fresh (Renovate bumps the
+# `FROM` tag and the module `ref` when the framework releases).
+#
+# Required repo configuration:
+#   vars.AWS_DEPLOY_ROLE_ARN   OIDC role for staging/prod applies
+#   vars.AWS_REGION            e.g. us-east-1
+#   vars.IMAGE_NAME            ECR repository name for the adopter image
+#   secrets.OPENROUTER_API_KEY (or your provider's) for PR evals with a real model
+#   vars.STAGING_URL           staging backend URL (eval after apply)
+
 name: deploy
 
 on:
@@ -7,6 +29,7 @@ on:
       - Dockerfile
       - evals/**
       - terraform/**
+      - agent.yaml
   push:
     branches: [main]
     paths:
@@ -14,9 +37,12 @@ on:
       - Dockerfile
       - evals/**
       - terraform/**
+      - agent.yaml
+  schedule:
+    - cron: "0 6 * * 1" # weekly Monday rebuild + eval
 
 permissions:
-  id-token: write # OIDC: assume the AWS deploy role, no long-lived keys
+  id-token: write # OIDC: assume the AWS deploy role, no stored keys
   contents: read
   pull-requests: write
 
@@ -25,46 +51,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # PRs: build the image, run evals against staging, and show a terraform plan.
-  staging:
+  # Gate 1 — every LOGIC.md change is validated and evaluated before merge.
+  pr-evals:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    environment: staging
     steps:
       - uses: actions/checkout@v4
 
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+      - name: Install agentctl
+        run: cargo binstall agentctl --no-confirm
 
-      - uses: aws-actions/amazon-ecr-login@v2
-        id: ecr
+      - name: Validate LOGIC.md + agent.yaml + eval files
+        run: agentctl validate
 
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.IMAGE_NAME }}:pr-${{ github.event.pull_request.number }}
-
-      # Phase 7: agentctl eval runs the evals/cases/*.yaml suite here and
-      # fails the PR when the broken LOGIC.md regresses staging behaviour.
-
-      - uses: hashicorp/setup-terraform@v3
-      - name: Plan
-        working-directory: terraform
+      - name: Eval against a local stack (real model)
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
-          terraform init -backend-config=backend.hcl
-          terraform plan -no-color -out=plan.tfplan \
-            -var-file=terraform.tfvars \
-            -var="image_tag=pr-${{ github.event.pull_request.number }}"
+          agentctl dev --config agent.yaml
+          agentctl eval --url http://localhost:8080 --cases evals/cases
 
-  # main: deploy prod. The module's blue/green strategy (CodeDeploy) does the
-  # traffic shift; a forced alarm rolls back automatically.
-  production:
+  # Gate 2 — main deploys staging and evaluates the deployed backend.
+  staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
+    environment: staging
     steps:
       - uses: actions/checkout@v4
 
@@ -83,7 +94,37 @@ jobs:
           tags: ${{ steps.ecr.outputs.registry }}/${{ vars.IMAGE_NAME }}:sha-${{ github.sha }}
 
       - uses: hashicorp/setup-terraform@v3
-      - name: Apply
+      - name: Apply (staging)
+        working-directory: terraform
+        run: |
+          terraform init -backend-config=backend.hcl
+          terraform apply -auto-approve \
+            -var-file=terraform.tfvars \
+            -var="environment=staging" \
+            -var="image_tag=sha-${{ github.sha }}"
+
+      - name: Eval the deployed staging backend
+        run: |
+          cargo binstall agentctl --no-confirm || true
+          agentctl eval --url "${{ vars.STAGING_URL }}" --cases evals/cases
+
+  # Gate 3 — manual approval, then prod. The module's blue/green strategy
+  # (CodeDeploy) does the traffic shift; a forced alarm rolls back.
+  production:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: staging
+    runs-on: ubuntu-latest
+    environment: production # manual approval configured on the environment
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+      - name: Apply (production)
         working-directory: terraform
         run: |
           terraform init -backend-config=backend.hcl
@@ -91,3 +132,17 @@ jobs:
             -var-file=terraform.tfvars \
             -var="environment=prod" \
             -var="image_tag=sha-${{ github.sha }}"
+
+  # Weekly: rebuild against the freshest base image and re-run evals, so a
+  # framework release that changes behaviour shows up before an adopter ships.
+  weekly-rebuild:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install agentctl
+        run: cargo binstall agentctl --no-confirm || true
+
+      - name: Eval the public staging backend
+        run: agentctl eval --url "${{ vars.STAGING_URL }}" --cases evals/cases

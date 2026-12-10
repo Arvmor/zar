@@ -22,9 +22,9 @@ dev:
 image:
 	docker build -t agent-backend-adapter:local .
 
-## Eval cases against a running backend (Phase 7: agentctl eval)
+## Eval cases against a running backend (needs the stack from `make dev`)
 eval:
-	@echo "agentctl eval lands in Phase 7"
+	cargo run -p agentctl -- eval --url http://localhost:8080 --cases examples/items-api/evals/cases
 
 clean:
 	cargo clean
