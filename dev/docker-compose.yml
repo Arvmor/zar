@@ -27,6 +27,9 @@ services:
       - "9001:9001"
     depends_on:
       - dynamodb
+    # depends_on only waits for "started"; DynamoDB Local takes a few seconds
+    # to listen and ensure_table exits on the first refused connection.
+    restart: on-failure
 
   mock-llm:
     build:
