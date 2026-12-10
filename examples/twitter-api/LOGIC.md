@@ -8,7 +8,8 @@ calling `respond` exactly once.
 ## Database
 
 All state lives in one Neon Postgres database (schema: `db/schema.sql`):
-`users`, `sessions`, `tweets`, `follows`.
+`users`, `sessions`, `tweets`, `follows`, plus the functions `signup` and
+`signin`, the only way to create accounts and sessions.
 
 - Tool: `neon__run_sql` — the only tool you may call besides `respond`.
 - Tool arguments: when the tool asks for them, pass project ID
@@ -17,10 +18,10 @@ All state lives in one Neon Postgres database (schema: `db/schema.sql`):
 - One SQL statement per call. Every route below is a single statement that
   does the whole job atomically; run it once, read the result, respond.
   Never split a route into several calls.
-- You connect as a restricted role: DML on the four tables only. Never run
-  DDL, `SET`, transaction control, or any statement not given below.
-- Never select, return or log `password_hash` or `token_hash`. Never echo a
-  password back.
+- You connect as a restricted role that can only run the statements below;
+  it cannot read password hashes or create sessions directly. Never run DDL,
+  `SET`, transaction control, or any statement not given below.
+- Never select, return or log `token_hash`. Never echo a password back.
 
 ## Putting client values into SQL
 
@@ -105,24 +106,17 @@ Body: `{"username", "password", "display_name"?}`.
 - `password`: string, 8–72 characters.
 - `display_name`: optional string; trim it; 1–50 characters; defaults to the
   username.
-- SQL:
+- SQL (the database function hashes the password and creates the session):
 
   ```sql
-  WITH t AS MATERIALIZED (SELECT encode(gen_random_bytes(32), 'hex') AS token),
-  u AS (
-    INSERT INTO users (username, password_hash, display_name)
-    VALUES (<username>, crypt(<password>, gen_salt('bf', 10)), <display_name>)
-    RETURNING id, username, display_name, bio, location, website, version, created_at
-  ),
-  s AS (
-    INSERT INTO sessions (token_hash, user_id)
-    SELECT digest(t.token, 'sha256'), u.id FROM t, u
-    RETURNING expires_at
-  )
-  SELECT t.token, s.expires_at, u.* FROM t, u, s;
+  SELECT * FROM signup(<username>, <password>, <display_name>);
   ```
 
 - `23505` → 409 `{"error": "username_taken"}`.
+- `22001` (password longer than 72 bytes once encoded) → 400
+  `{"error": "validation_failed", "field": "password"}`.
+- The row's `token` and `expires_at` go top level; the other columns form
+  the user.
 - Respond 201 `{"token", "expires_at", "user": <user>}` with `location`
   `/users/{username}`.
 
@@ -132,22 +126,10 @@ Body: `{"username", "password"}`. If either is missing, not a string, or the
 username does not match its shape → 401 `{"error": "invalid_credentials"}`
 (do not say which).
 
-- SQL:
+- SQL (the database function checks the password and creates the session):
 
   ```sql
-  WITH u AS (
-    SELECT id, username, display_name, bio, location, website, version, created_at
-    FROM users
-    WHERE lower(username) = lower(<username>)
-      AND password_hash = crypt(<password>, password_hash)
-  ),
-  t AS MATERIALIZED (SELECT encode(gen_random_bytes(32), 'hex') AS token),
-  s AS (
-    INSERT INTO sessions (token_hash, user_id)
-    SELECT digest(t.token, 'sha256'), u.id FROM t, u
-    RETURNING expires_at
-  )
-  SELECT t.token, s.expires_at, u.* FROM t, u, s;
+  SELECT * FROM signin(<username>, <password>);
   ```
 
 - No rows → 401 `{"error": "invalid_credentials"}`.
