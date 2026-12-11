@@ -10,6 +10,7 @@ through `neon__run_sql`.
 | Signup / signin | `POST /auth/signup`, `POST /auth/signin` |
 | Tweets | `POST /tweets`, `GET /tweets/{id}`, `PATCH /tweets/{id}`, `DELETE /tweets/{id}`, `GET /users/{username}/tweets` |
 | Follow / unfollow | `POST /users/{username}/follow`, `DELETE /users/{username}/follow` |
+| Home feed | `GET /timeline` (your tweets and those of people you follow) |
 | Profile | `GET /me`, `PATCH /me`, `GET /users/{username}` |
 
 ## How it stays safe without per-feature tools
@@ -82,6 +83,21 @@ Known limits:
    curl -s localhost:8080/tweets -H 'content-type: application/json' \
      -H "authorization: Bearer $TOKEN" -d '{"body":"hello"}'
    ```
+
+## Try it in a browser
+
+[`web/`](web) is an X-style frontend for these routes: sign up or in, post,
+edit and delete tweets, follow people, edit your profile, and read your home
+feed. A panel lists every API call with its status and latency. It needs only
+Node, with no install step:
+
+```sh
+node web/server.mjs   # http://localhost:5173, API calls go to localhost:8080
+```
+
+`server.mjs` serves the page and proxies `/api/*` to the adapter
+(`ADAPTER_URL` to point elsewhere). The adapter has no CORS handling, so the
+browser always calls it through this same-origin proxy.
 
 ## Evals
 

@@ -16,8 +16,14 @@ llm:
   # The mock LLM only replays the items demo; this backend needs a real model.
   mock: false
   base_url: https://openrouter.ai/api/v1
-  model: anthropic/claude-opus-5.5
+  # Each route is one SQL call plus `respond`, which a small model handles.
+  model: anthropic/claude-haiku-5.5
   api_key_env: OPENROUTER_API_KEY
+  # USD per 1M tokens, for the cost figures in run logs.
+  prices:
+    in: 0.1
+    out: 0.5
+    cached: 0.01
 
 mcp_servers:
   # Neon's official remote MCP server. Nothing runs locally. The URL pins one

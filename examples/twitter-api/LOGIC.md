@@ -140,9 +140,9 @@ username does not match its shape → 401 `{"error": "invalid_credentials"}`
 ```sql
 ME
 SELECT u.id, u.username, u.display_name, u.bio, u.location, u.website, u.version, u.created_at,
-  (SELECT count(*) FROM follows WHERE followee_id = u.id) AS followers_count,
-  (SELECT count(*) FROM follows WHERE follower_id = u.id) AS following_count,
-  (SELECT count(*) FROM tweets WHERE author_id = u.id) AS tweets_count
+  (SELECT count(*)::int FROM follows WHERE followee_id = u.id) AS followers_count,
+  (SELECT count(*)::int FROM follows WHERE follower_id = u.id) AS following_count,
+  (SELECT count(*)::int FROM tweets WHERE author_id = u.id) AS tweets_count
 FROM users u JOIN me ON u.id = me.id;
 ```
 
@@ -183,9 +183,9 @@ Public profile. Username not matching its shape → 404.
 
 ```sql
 SELECT u.id, u.username, u.display_name, u.bio, u.location, u.website, u.version, u.created_at,
-  (SELECT count(*) FROM follows WHERE followee_id = u.id) AS followers_count,
-  (SELECT count(*) FROM follows WHERE follower_id = u.id) AS following_count,
-  (SELECT count(*) FROM tweets WHERE author_id = u.id) AS tweets_count
+  (SELECT count(*)::int FROM follows WHERE followee_id = u.id) AS followers_count,
+  (SELECT count(*)::int FROM follows WHERE follower_id = u.id) AS following_count,
+  (SELECT count(*)::int FROM tweets WHERE author_id = u.id) AS tweets_count
 FROM users u WHERE lower(u.username) = lower(<username>);
 ```
 
@@ -207,6 +207,30 @@ WHERE lower(u.username) = lower(<username>);
 ```
 
 No rows → 404. Rows whose `id` is null mean no tweets. Respond 200
+`{"tweets": [<tweet>, ...]}`.
+
+### GET /timeline — auth (home feed)
+
+The caller's own tweets and those of everyone they follow, newest first.
+Query `limit`: default 20, 1–100 (else 400 validation error, field `limit`).
+
+```sql
+ME
+SELECT (SELECT id FROM me) AS me_id,
+       t.id, t.author_id, u.username AS author_username,
+       t.body, t.version, t.created_at, t.edited_at
+FROM (SELECT 1) AS one
+LEFT JOIN LATERAL (
+  SELECT * FROM tweets
+  WHERE author_id = (SELECT id FROM me)
+     OR author_id IN (SELECT followee_id FROM follows WHERE follower_id = (SELECT id FROM me))
+  ORDER BY created_at DESC LIMIT <limit>
+) t ON true
+LEFT JOIN users u ON u.id = t.author_id
+ORDER BY t.created_at DESC;
+```
+
+`me_id` null → 401. Rows whose `id` is null mean an empty feed. Respond 200
 `{"tweets": [<tweet>, ...]}`.
 
 ### POST /tweets — auth
@@ -296,7 +320,7 @@ ins AS (
 SELECT (SELECT id FROM me) AS me_id,
        (SELECT id FROM target) AS target_id,
        (SELECT username FROM target) AS target_username,
-       (SELECT count(*) FROM ins) AS inserted;
+       (SELECT count(*)::int FROM ins) AS inserted;
 ```
 
 Decide in this order: `me_id` null → 401; `target_id` null → 404;
@@ -318,7 +342,7 @@ del AS (
 SELECT (SELECT id FROM me) AS me_id,
        (SELECT id FROM target) AS target_id,
        (SELECT username FROM target) AS target_username,
-       (SELECT count(*) FROM del) AS deleted;
+       (SELECT count(*)::int FROM del) AS deleted;
 ```
 
 Decide in this order: `me_id` null → 401; `target_id` null → 404;
