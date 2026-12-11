@@ -1,0 +1,10 @@
+name: the home timeline is the caller's own tweets plus those of people they follow
+setup:
+  command: psql -v ON_ERROR_STOP=1 -q -f ../seed.sql
+request:
+  method: GET
+  path: /timeline?limit=10
+  headers:
+    authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+expect:
+  status: 200

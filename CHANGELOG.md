@@ -57,8 +57,9 @@ First release. The framework is consumed three ways:
   Manager; the host joins the egress allowlist) and `headers`
   (`envelope_allowlist` / `response_allowlist`). Both are optional; existing
   configs are unaffected.
-- `examples/twitter-api`: signup/signin, tweets, follows and profiles over
-  plain SQL on Neon Postgres, with no custom MCP server.
+- `examples/twitter-api`: signup/signin, tweets, follows, profiles and a
+  home timeline over plain SQL on Neon Postgres, with no custom MCP server,
+  plus an X-style browser frontend (`web/`) wired to those routes.
 - Fix: `agentctl eval` sends each evaluated request once per run and judges
   that response. It used to send it twice, applying writes twice.
 
