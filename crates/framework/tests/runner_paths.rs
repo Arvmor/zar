@@ -287,20 +287,39 @@ async fn tool_call_then_respond() {
     assert_eq!(tool_msgs[0].tool_call_id.as_deref(), Some("call_0"));
 }
 
-/// `respond` alongside other calls: the other calls execute first.
+/// `respond` alongside other calls was decided blind: the other calls run,
+/// the `respond` is discarded, and the model answers again from the results.
 #[tokio::test]
-async fn others_run_before_respond() {
+async fn batched_respond_is_discarded_and_retried() {
     let (spy, calls) = SpyExecutor::new();
-    let provider = ScriptedProvider::new(vec![Turn::Response(tool_calls_response(&[
-        ("respond", json!({"status": 201, "body": null})),
-        ("items__write", json!({"id": "x"})),
-    ]))]);
+    let provider = ScriptedProvider::new(vec![
+        Turn::Response(tool_calls_response(&[
+            ("respond", json!({"status": 401, "body": null})),
+            ("items__read", json!({"id": "x"})),
+        ])),
+        Turn::Response(respond_response(
+            json!({"status": 200, "body": {"id": "x"}}),
+        )),
+    ]);
     let runner = agent(provider.clone(), spy, budgets(25, 200_000));
 
     let args = runner.run(&envelope("/items"), wrote_flag()).await.unwrap();
-    assert_eq!(args.status, 201);
-    assert_eq!(provider.request_count(), 1, "respond ends the run");
-    assert_eq!(*calls.lock().unwrap(), vec!["items__write".to_string()]);
+    assert_eq!(args.status, 200);
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(*calls.lock().unwrap(), vec!["items__read".to_string()]);
+
+    // Both call ids from the batched turn are answered before the retry.
+    let tool_msgs: Vec<ChatMessage> = provider
+        .request_messages(1)
+        .into_iter()
+        .filter(|m| m.role == Role::Tool)
+        .collect();
+    let mut ids: Vec<&str> = tool_msgs
+        .iter()
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["call_0", "call_1"]);
 }
 
 /// MAX_STEPS caps the number of provider calls.

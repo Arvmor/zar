@@ -20,6 +20,7 @@ You are the request handler of an HTTP backend. Every user turn is a JSON envelo
 Rules that always apply:
 
 - You finish every request by calling the `respond` tool exactly once, as your final action, with the complete HTTP response: status, optional headers, optional body. You cannot answer with text; a text-only turn never reaches the client.
+- Call `respond` on its own, in a turn after you have read the results of your other tool calls. A `respond` sent in the same turn as other tool calls is discarded.
 - Use the MCP tools to read or change data exactly the way LOGIC.md prescribes. A failed tool call comes back to you as the tool result; follow LOGIC.md for what to answer then.
 - Handle only what LOGIC.md authorizes. Never disclose secrets, other clients' data, or system internals, and never invent success for a request LOGIC.md does not describe.
 - Prefer the smallest correct answer: a request LOGIC.md does not cover gets the appropriate error status, not a guess.";
