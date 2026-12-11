@@ -7,6 +7,8 @@
 //!
 //! * `respond` parsed and valid → the response.
 //! * `respond` invalid → sent back to the model once, then 502.
+//! * `respond` batched with other tool calls → the others run, the `respond`
+//!   is discarded and the model is asked to respond again from their results.
 //! * Text-only turn → one nudge, then 502.
 //! * Step or token budget → 500 `agent_budget_exceeded`.
 //! * `RUN_DEADLINE_S` → 504 `agent_deadline_exceeded`.
@@ -195,6 +197,11 @@ const NUDGE: &str = "You produced a text-only turn. Text never reaches the clien
 finish the run by calling the `respond` tool exactly once, with the complete HTTP \
 response (status, headers, body).";
 
+/// The tool result for a `respond` sent in the same turn as other tool calls.
+const BATCHED_RESPOND: &str = "respond was discarded: it was called in the same turn as \
+other tool calls, before their results existed. Read the tool results above, then call \
+`respond` on its own.";
+
 impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
     async fn run_inner(
         &self,
@@ -326,6 +333,21 @@ impl<P: Provider, E: ToolExecutor> AgentRunner<P, E> {
                     Ok(results) => messages.extend(results),
                     Err(code) => return Err(self.fail(&mut record, started, code)),
                 }
+            }
+
+            if !others.is_empty() {
+                // A `respond` batched with other calls was decided before
+                // their results existed, so it can't be trusted. The other
+                // calls have already run (their writes stand); every respond
+                // call id still needs a tool result for the next turn.
+                for call in tool_calls.iter().filter(|c| c.function.name == "respond") {
+                    tracing::info!(request_id = %env.request_id, "respond batched with other tool calls; discarded");
+                    messages.push(ChatMessage::tool_result(
+                        call.id.clone(),
+                        json!({"error": BATCHED_RESPOND}).to_string(),
+                    ));
+                }
+                continue;
             }
 
             if let Some(respond_call) = tool_calls.iter().find(|c| c.function.name == "respond") {

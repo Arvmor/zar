@@ -64,13 +64,24 @@ impl CacheControl {
 }
 
 /// A function call as carried by requests and responses (the same shape on
-/// both sides of the wire: `{"id", "function": {"name", "arguments"}}`).
+/// both sides of the wire: `{"id", "type", "function": {"name", "arguments"}}`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Wire `type`, always `"function"`. It must be present when the call is
+    /// echoed back in the assistant turn: OpenRouter drops untyped tool calls,
+    /// and Anthropic then rejects the conversation as assistant prefill.
+    #[serde(
+        rename = "type",
+        default = "default_call_kind",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub kind: Option<String>,
     pub function: FunctionCall,
+}
+
+fn default_call_kind() -> Option<String> {
+    Some("function".to_string())
 }
 
 /// The call itself. `arguments` is the raw JSON string the model produced.
@@ -359,4 +370,25 @@ pub trait Provider: Send + Sync + 'static {
         &self,
         req: ChatRequest,
     ) -> impl std::future::Future<Output = Result<ChatResponse, LlmError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn echoed_tool_calls_carry_type_function() {
+        for wire in [
+            r#"{"id": "toolu_1", "type": "function", "function": {"name": "f", "arguments": "{}"}}"#,
+            r#"{"id": "toolu_1", "function": {"name": "f", "arguments": "{}"}}"#,
+        ] {
+            let call: ToolCall = serde_json::from_str(wire).unwrap();
+            assert_eq!(call.kind.as_deref(), Some("function"));
+            let echoed = serde_json::to_value(&call).unwrap();
+            assert_eq!(echoed["type"], "function", "{echoed}");
+            assert!(echoed.get("kind").is_none(), "{echoed}");
+        }
+    }
 }

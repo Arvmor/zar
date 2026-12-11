@@ -304,7 +304,7 @@ Phase 2 replaces the stub with the real loop: the model is called repeatedly, it
    - A tool error goes back to the model as the tool result (`{"error": "..."}`), not as a run failure.
    - `respond` that fails validation: send the validation error back once; a second failure ends the run with 502.
    - A turn with text and no tool call (if the provider ignores `tool_choice`): one nudge, then fail with 502.
-   - `respond` together with other tool calls in the same turn: run the others first, then respond.
+   - `respond` together with other tool calls in the same turn: run the others, discard the `respond` (it was chosen before their results existed) and send it back as a tool error, so the model responds from the results.
 5. Budgets: step counter (`MAX_STEPS`), running token total (`MAX_TOKENS`), and `tokio::time::timeout` around the whole run (`RUN_DEADLINE_S`). Each maps to its error code.
 6. Every run returns a `RunRecord` struct (steps, tool calls with durations, tokens in/out/cached, model used, outcome, `wrote` flag) for Phases 4 and 5.
 

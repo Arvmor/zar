@@ -62,6 +62,16 @@ First release. The framework is consumed three ways:
 - Fix: `agentctl eval` sends each evaluated request once per run and judges
   that response. It used to send it twice, applying writes twice.
 
+### Agent loop fixes
+
+- Echoed tool calls now carry `"type": "function"`. It was dropped, so the
+  second LLM call of any run with a tool call failed on Anthropic models via
+  OpenRouter (503 `llm_unavailable`).
+- A `respond` sent in the same turn as other tool calls is discarded and
+  returned to the model as a tool error; the other calls still run. It was
+  accepted as-is, so a model could pick the status before seeing the result
+  (seen with smaller models). The runtime preamble now says so.
+
 ### Known deviations from PLAN.md (additive, flagged)
 
 - Additive error codes beyond the contract table: `idempotency_key_required`
